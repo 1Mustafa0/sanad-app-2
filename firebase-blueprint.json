@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "PairingCode": {
+      "title": "PairingCode",
+      "description": "Temporary pairing code created by a parent/manager to authorize linking a protected device.",
+      "type": "object",
+      "properties": {
+        "managerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the manager creating the code."
+        },
+        "managerDisplayName": {
+          "type": "string",
+          "description": "Manager display name shown on the protected device consent prompt."
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Suggested label for the device being paired."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "CLAIMED", "REVOKED"],
+          "description": "Lifecycle status of the temporary pairing code."
+        },
+        "claimedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the protected device that claimed this code."
+        },
+        "claimedDeviceId": {
+          "type": "string",
+          "description": "ID of the managedDevices document created upon claiming."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp for the pairing code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "managerUid",
+        "managerDisplayName",
+        "deviceLabel",
+        "status",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ManagedDevice": {
+      "title": "ManagedDevice",
+      "description": "Protected device linked with explicit user consent to a manager account for remote DNS blocking control.",
+      "type": "object",
+      "properties": {
+        "managerUid": {
+          "type": "string",
+          "description": "UID of the manager authorized to issue START/STOP commands."
+        },
+        "deviceUid": {
+          "type": "string",
+          "description": "UID of the protected device account (non-manager)."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Friendly display name for the protected device."
+        },
+        "pairingCode": {
+          "type": "string",
+          "description": "Temporary pairing code used to authorize this link."
+        },
+        "consentApproved": {
+          "type": "boolean",
+          "description": "True only after explicit on-device consent approval."
+        },
+        "desiredBlocking": {
+          "type": "boolean",
+          "description": "Desired DNS blocking state set by the manager."
+        },
+        "pendingCommand": {
+          "type": "string",
+          "enum": ["NONE", "START", "STOP"],
+          "description": "Latest remote command issued by the manager."
+        },
+        "commandSeq": {
+          "type": "integer",
+          "description": "Monotonically increasing command sequence number issued by the manager."
+        },
+        "executedCommandSeq": {
+          "type": "integer",
+          "description": "Latest command sequence number acknowledged as executed by the device."
+        },
+        "lastCommandResult": {
+          "type": "string",
+          "enum": ["IDLE", "APPLIED_ACTIVE", "APPLIED_STOPPED", "NEEDS_VPN_PERMISSION", "FAILED"],
+          "description": "Execution outcome reported by the protected device."
+        },
+        "lastCommandError": {
+          "type": "string",
+          "description": "Optional error reason if a remote command could not be applied."
+        },
+        "blockingActive": {
+          "type": "boolean",
+          "description": "Actual live state of the FamilyBlock VPN DNS service on the device."
+        },
+        "alwaysOnEnabled": {
+          "type": "boolean",
+          "description": "Whether VPN permission is granted/prepared on the device."
+        },
+        "blockedQueriesCount": {
+          "type": "integer",
+          "description": "Aggregate count of filtered DNS queries without any browsing history or domains."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last heartbeat/connection server timestamp reported by the device."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when paired (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "managerUid",
+        "deviceUid",
+        "deviceName",
+        "pairingCode",
+        "consentApproved",
+        "desiredBlocking",
+        "pendingCommand",
+        "commandSeq",
+        "executedCommandSeq",
+        "lastCommandResult",
+        "blockingActive",
+        "alwaysOnEnabled",
+        "blockedQueriesCount",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/pairingCodes/{code}": {
+      "schema": {
+        "$ref": "#/entities/PairingCode"
+      },
+      "description": "Temporary pairing codes generated by managers and claimed once by protected devices."
+    },
+    "/managedDevices/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/ManagedDevice"
+      },
+      "description": "Paired protected devices showing live VPN status, last heartbeat, and command execution acknowledgment."
+    }
+  }
+}

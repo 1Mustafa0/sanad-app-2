@@ -1,0 +1,197 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // High-entropy pairing code (10..32 uppercase alphanumeric chars)
+    function isValidPairingCodeId(code) {
+      return code is string && code.size() >= 10 && code.size() <= 32 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidPairingCode(data) {
+      return data.managerUid is string && data.managerUid.size() >= 1 && data.managerUid.size() <= 128 &&
+             data.managerDisplayName is string && data.managerDisplayName.size() >= 1 && data.managerDisplayName.size() <= 80 &&
+             data.deviceLabel is string && data.deviceLabel.size() <= 60 &&
+             data.status in ['PENDING', 'CLAIMED', 'REVOKED'] &&
+             data.expiresAt is timestamp &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() >= 1 && data.claimedByUid.size() <= 128)) &&
+             (!('claimedDeviceId' in data) || isValidId(data.claimedDeviceId));
+    }
+
+    function isValidManagedDevice(data) {
+      return data.managerUid is string && data.managerUid.size() >= 1 && data.managerUid.size() <= 128 &&
+             data.deviceUid is string && data.deviceUid.size() >= 1 && data.deviceUid.size() <= 128 &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 60 &&
+             isValidPairingCodeId(data.pairingCode) &&
+             data.consentApproved is bool && data.consentApproved == true &&
+             data.desiredBlocking is bool &&
+             data.pendingCommand in ['NONE', 'START', 'STOP'] &&
+             data.commandSeq is int && data.commandSeq >= 0 &&
+             data.executedCommandSeq is int && data.executedCommandSeq >= 0 && data.executedCommandSeq <= data.commandSeq &&
+             data.lastCommandResult in ['IDLE', 'APPLIED_ACTIVE', 'APPLIED_STOPPED', 'NEEDS_VPN_PERMISSION', 'FAILED'] &&
+             (!('lastCommandError' in data) || (data.lastCommandError is string && data.lastCommandError.size() <= 200)) &&
+             data.blockingActive is bool &&
+             data.alwaysOnEnabled is bool &&
+             data.blockedQueriesCount is int && data.blockedQueriesCount >= 0 &&
+             data.lastSeenAt is timestamp && data.lastSeenAt <= request.time &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /pairingCodes/{code} {
+      // Only direct lookup by exact high-entropy code ID is permitted (never collection listing).
+      allow get: if isSignedIn() && isValidPairingCodeId(code) && (
+        existing().managerUid == request.auth.uid ||
+        existing().claimedByUid == request.auth.uid ||
+        (existing().status == 'PENDING' && existing().expiresAt > request.time)
+      );
+
+      // Completely forbid listing/enumerating pairingCodes.
+      allow list: if false;
+
+      // Manager creates a short-lived (<= 10 min + 1 min clock tolerance), single-use random pairing code.
+      allow create: if isSignedIn() &&
+                       isValidPairingCodeId(code) &&
+                       isValidPairingCode(incoming()) &&
+                       incoming().managerUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().expiresAt > request.time &&
+                       incoming().expiresAt <= request.time + duration.value(11, 'm') &&
+                       !('claimedByUid' in incoming()) &&
+                       !('claimedDeviceId' in incoming()) &&
+                       incoming().keys().hasAll(['managerUid', 'managerDisplayName', 'deviceLabel', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['managerUid', 'managerDisplayName', 'deviceLabel', 'status', 'expiresAt', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidPairingCodeId(code) &&
+                       isValidPairingCode(incoming()) &&
+                       existing().status == 'PENDING' &&
+                       incoming().managerUid == existing().managerUid &&
+                       incoming().managerDisplayName == existing().managerDisplayName &&
+                       incoming().deviceLabel == existing().deviceLabel &&
+                       incoming().expiresAt == existing().expiresAt &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Manager revokes an unused pending code
+                         (
+                           existing().managerUid == request.auth.uid &&
+                           incoming().status == 'REVOKED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) ||
+                         // Action 2: Protected device atomically claims an unexpired code once and creates its managedDevices doc
+                         (
+                           existing().expiresAt > request.time &&
+                           incoming().status == 'CLAIMED' &&
+                           incoming().claimedByUid == request.auth.uid &&
+                           isValidId(incoming().claimedDeviceId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimedDeviceId', 'updatedAt']) &&
+                           existsAfter(/databases/$(database)/documents/managedDevices/$(incoming().claimedDeviceId))
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidPairingCodeId(code) && existing().managerUid == request.auth.uid;
+    }
+
+    match /managedDevices/{deviceId} {
+      // Only the owning manager or the linked protected device itself can read this device.
+      allow get: if isSignedIn() && isValidId(deviceId) && (
+        existing().managerUid == request.auth.uid ||
+        existing().deviceUid == request.auth.uid
+      );
+
+      // Queries must filter by managerUid == uid or deviceUid == uid.
+      allow list: if isSignedIn() && (
+        existing().managerUid == request.auth.uid ||
+        existing().deviceUid == request.auth.uid
+      );
+
+      // Device can only be created by the device user itself with explicit consent, zero initial commands,
+      // and an unexpired PENDING pairing code atomically claimed in the same batch.
+      allow create: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       isValidManagedDevice(incoming()) &&
+                       incoming().deviceUid == request.auth.uid &&
+                       incoming().consentApproved == true &&
+                       incoming().pendingCommand == 'NONE' &&
+                       incoming().commandSeq == 0 &&
+                       incoming().executedCommandSeq == 0 &&
+                       incoming().lastCommandResult == 'IDLE' &&
+                       incoming().keys().hasAll([
+                         'managerUid', 'deviceUid', 'deviceName', 'pairingCode', 'consentApproved',
+                         'desiredBlocking', 'pendingCommand', 'commandSeq', 'executedCommandSeq',
+                         'lastCommandResult', 'blockingActive', 'alwaysOnEnabled',
+                         'blockedQueriesCount', 'lastSeenAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'managerUid', 'deviceUid', 'deviceName', 'pairingCode', 'consentApproved',
+                         'desiredBlocking', 'pendingCommand', 'commandSeq', 'executedCommandSeq',
+                         'lastCommandResult', 'lastCommandError', 'blockingActive', 'alwaysOnEnabled',
+                         'blockedQueriesCount', 'lastSeenAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       exists(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)) &&
+                       get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.status == 'PENDING' &&
+                       get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.expiresAt > request.time &&
+                       get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.managerUid == incoming().managerUid &&
+                       getAfter(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.status == 'CLAIMED' &&
+                       getAfter(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.claimedByUid == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.claimedDeviceId == deviceId;
+
+      // Strict separation of privileges:
+      // - Manager can ONLY rename or issue remote START/STOP commands (cannot spoof device telemetry).
+      // - Protected device can ONLY report live VPN status, heartbeat, and command execution ack (cannot alter managerUid or commands).
+      allow update: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       isValidManagedDevice(incoming()) &&
+                       incoming().managerUid == existing().managerUid &&
+                       incoming().deviceUid == existing().deviceUid &&
+                       incoming().pairingCode == existing().pairingCode &&
+                       incoming().consentApproved == existing().consentApproved &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Tier 1: Manager controls blocking & device label
+                         (
+                           existing().managerUid == request.auth.uid &&
+                           incoming().commandSeq >= existing().commandSeq &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'deviceName', 'desiredBlocking', 'pendingCommand', 'commandSeq', 'updatedAt'
+                           ])
+                         ) ||
+                         // Tier 2: Protected device reports telemetry, heartbeat, and command ack ONLY
+                         (
+                           existing().deviceUid == request.auth.uid &&
+                           incoming().executedCommandSeq >= existing().executedCommandSeq &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'blockingActive', 'alwaysOnEnabled', 'executedCommandSeq',
+                             'lastCommandResult', 'lastCommandError', 'blockedQueriesCount',
+                             'lastSeenAt', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      // Only the owning manager (or the device owner unpairing themselves) can delete the link.
+      allow delete: if isSignedIn() && isValidId(deviceId) && (
+        existing().managerUid == request.auth.uid ||
+        existing().deviceUid == request.auth.uid
+      );
+    }
+  }
+}

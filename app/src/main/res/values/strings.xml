@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">سَنَد</string>
+    <string name="app_tagline">مش لوحدك في رحلتك</string>
+    <string name="notification_channel_name">حالة الحماية والمتابعة</string>
+    <string name="notification_channel_description">إشعار هادئ يوضح حالة التصفية الآمنة ووضع المتابعة المتفق عليه دون عبارات محرجة.</string>
+    <string name="vpn_service_label">حماية سَنَد (DNS العائلي)</string>
+    <string name="waqfa_keyboard_name">كيبورد سَنَد (وقفة)</string>
+    <string name="sign_in_with_google">تسجيل الدخول بحساب Google</string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path
+        name="ime_stickers_cache"
+        path="ime_stickers/" />
+    <cache-path
+        name="camera_ocr_cache"
+        path="camera_ocr/" />
+    <files-path
+        name="keyboard_themes"
+        path="keyboard_themes/" />
+</paths>

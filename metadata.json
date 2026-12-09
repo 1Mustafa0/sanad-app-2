@@ -1,0 +1,6 @@
+{
+  "name": "سَنَد",
+  "description": "سَنَد — مش لوحدك في رحلتك. رفيق رحلة التعافي والرقابة الأبوية الشفافة بحماية DNS العائلي (1.1.1.3 / 1.0.0.3) ودعم التحكم عن بُعد.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
