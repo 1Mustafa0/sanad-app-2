@@ -49,6 +49,9 @@ object DevicePolicyController {
      */
     private const val BLOCK_DEBUGGING_FEATURES = false
 
+    private const val USER_CONTROL_MIN_SDK = 30
+    private const val USER_CONTROL_LABEL = "منع إيقاف سَنَد إجبارياً أو مسح بياناته من الإعدادات (سَنَد فقط)"
+
     data class PolicyLine(
         val label: String,
         val active: Boolean,
@@ -78,7 +81,6 @@ object DevicePolicyController {
     private val restrictions: List<RestrictionSpec> = buildList {
         add(RestrictionSpec(UserManager.DISALLOW_CONFIG_VPN, "منع تعديل أو فصل الـ VPN من إعدادات الموبايل", 24))
         add(RestrictionSpec(UserManager.DISALLOW_CONFIG_PRIVATE_DNS, "منع تغيير Private DNS", 29))
-        add(RestrictionSpec(UserManager.DISALLOW_APPS_CONTROL, "منع إيقاف التطبيق إجبارياً أو مسح بياناته من الإعدادات", 30))
         add(RestrictionSpec(UserManager.DISALLOW_FACTORY_RESET, "منع إعادة ضبط المصنع من الإعدادات", 24))
         add(RestrictionSpec(UserManager.DISALLOW_SAFE_BOOT, "منع الإقلاع في الوضع الآمن", 24))
         add(RestrictionSpec(UserManager.DISALLOW_ADD_USER, "منع إضافة مستخدمين جدد (لتفادي تجاوز الحجب)", 24))
@@ -103,6 +105,7 @@ object DevicePolicyController {
     fun plannedPolicyLabels(): List<String> = buildList {
         add("منع حذف التطبيق")
         add("تثبيت سَنَد كـ VPN دائم (Always-on) ومنع تغييره")
+        if (Build.VERSION.SDK_INT >= USER_CONTROL_MIN_SDK) add(USER_CONTROL_LABEL)
         restrictions.filter { Build.VERSION.SDK_INT >= it.minSdk }.forEach { add(it.label) }
     }
 
@@ -194,6 +197,9 @@ object DevicePolicyController {
         val admin = adminComponent(context)
         step("unblock uninstall") { dpm.setUninstallBlocked(admin, pkg, false) }
         step("clear always-on vpn") { dpm.setAlwaysOnVpnPackage(admin, null, false) }
+        if (Build.VERSION.SDK_INT >= USER_CONTROL_MIN_SDK) {
+            step("clear user-control block") { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+        }
         keysClearedOnRelease.forEach { key ->
             step("clear restriction $key") { dpm.clearUserRestriction(admin, key) }
         }
@@ -232,6 +238,17 @@ object DevicePolicyController {
                     active = runCatching { dpm.getAlwaysOnVpnPackage(admin) == pkg }.getOrDefault(false),
                 ),
             )
+            val userControlSupported = Build.VERSION.SDK_INT >= USER_CONTROL_MIN_SDK
+            add(
+                PolicyLine(
+                    label = USER_CONTROL_LABEL,
+                    active = userControlSupported && runCatching {
+                        dpm.getUserControlDisabledPackages(admin).contains(pkg)
+                    }.getOrDefault(false),
+                    supported = userControlSupported,
+                    note = if (userControlSupported) null else "غير مدعوم في هذا الإصدار من أندرويد",
+                ),
+            )
             restrictions.forEach { spec ->
                 val supported = Build.VERSION.SDK_INT >= spec.minSdk
                 add(
@@ -256,6 +273,9 @@ object DevicePolicyController {
 
         step("block uninstall") { dpm.setUninstallBlocked(admin, pkg, true) }
         step("always-on vpn") { dpm.setAlwaysOnVpnPackage(admin, pkg, ALWAYS_ON_LOCKDOWN) }
+        if (Build.VERSION.SDK_INT >= USER_CONTROL_MIN_SDK) {
+            step("user-control block") { dpm.setUserControlDisabledPackages(admin, listOf(pkg)) }
+        }
         restrictions
             .filter { Build.VERSION.SDK_INT >= it.minSdk }
             .forEach { spec ->

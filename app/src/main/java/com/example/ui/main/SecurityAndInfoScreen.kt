@@ -287,7 +287,16 @@ fun SecurityAndInfoScreen(
                         )
                     }
                 }
-                if (isSignedIn) {
+                if (isSignedIn && isPairedAsProtectedDevice) {
+                    // Signing out silently cuts the remote-control channel, so while this device
+                    // is paired the only way out is the emergency-password unpair flow.
+                    Text(
+                        text = "الخروج مقفل أثناء الربط",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("sign_out_locked_label"),
+                    )
+                } else if (isSignedIn) {
                     OutlinedButton(
                         onClick = onSignOut,
                         modifier = Modifier.testTag("sign_out_button"),

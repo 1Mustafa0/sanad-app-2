@@ -14,7 +14,7 @@
 | سَنَد VPN دائم (Always-on) | `setAlwaysOnVpnPackage` |
 | منع تعديل/فصل الـ VPN من الإعدادات | `DISALLOW_CONFIG_VPN` |
 | منع تغيير Private DNS (أندرويد 10+) | `DISALLOW_CONFIG_PRIVATE_DNS` |
-| منع إيقاف التطبيق إجبارياً أو مسح بياناته (أندرويد 11+) | `DISALLOW_APPS_CONTROL` |
+| منع إيقاف سَنَد إجبارياً أو مسح بياناته (أندرويد 11+، سَنَد فقط) | `setUserControlDisabledPackages` |
 | منع إعادة ضبط المصنع من الإعدادات | `DISALLOW_FACTORY_RESET` |
 | منع الوضع الآمن | `DISALLOW_SAFE_BOOT` |
 | منع إضافة مستخدمين أو التبديل بينهم | `DISALLOW_ADD_USER` / `DISALLOW_USER_SWITCH` |
