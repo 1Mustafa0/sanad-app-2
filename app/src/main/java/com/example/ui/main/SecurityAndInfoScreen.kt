@@ -51,6 +51,7 @@ fun SecurityAndInfoScreen(
     emergencyPasswordMetadata: PasswordManager.PasswordHashMetadata?,
     onOpenManagePassword: () -> Unit,
     onOpenManageEmergencyPassword: () -> Unit,
+    onVerifyEmergencyPassword: (CharArray) -> Boolean,
     onChangePath: () -> Unit,
     onRequestSignIn: () -> Unit,
     onSignOut: () -> Unit,
@@ -139,6 +140,14 @@ fun SecurityAndInfoScreen(
             }
         }
 
+        // Device Owner lockdown: block uninstall, pin the VPN, lock the settings that bypass it.
+        StrongProtectionCard(
+            isEmergencyPasswordSet = isEmergencyPasswordSet,
+            onVerifyEmergencyPassword = onVerifyEmergencyPassword,
+            onOpenManageEmergencyPassword = onOpenManageEmergencyPassword,
+            modifier = Modifier.widthIn(max = 600.dp),
+        )
+
         // Local PBKDF2 Password Security Card (Revoked when paired!)
         Card(
             modifier = Modifier
@@ -209,7 +218,7 @@ fun SecurityAndInfoScreen(
                     text = "• يعتمد سَنَد على DNS العائلي (1.1.1.3 / 1.0.0.3) عبر VpnService، لذلك قد يتأثر إذا ضُبط Private DNS في إعدادات أندرويد لمزود مختلف.\n" +
                         "• المتصفحات التي تفرض DNS-over-HTTPS (DoH) داخلياً قد تتجاوز استعلامات DNS الخاصة بالنظام.\n" +
                         "• الحماية تشمل هذا الجهاز فقط وليس أجهزة أخرى.\n" +
-                        "• منع إيقاف الـ VPN من إعدادات أندرويد أو منع حذف التطبيق يتطلب وضع Device Owner (المرحلة 6 بموافقة صريحة).",
+                        "• منع إيقاف الـ VPN من إعدادات أندرويد أو منع حذف التطبيق يتطلب وضع Device Owner، ويمكن تفعيله من بطاقة «القيود القوية» أعلاه. وحتى معه لا يمكن منع إعادة الضبط من وضع الريكفري أو استخدام adb إن كان تصحيح USB مفعّلاً.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -230,6 +230,8 @@ class RemoteControlRepository(
         }
     }
 
+    /** [blockedQueriesCount] is not uploaded: the schema field is always written as 0. */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun acceptPairingWithConsent(
         pairingCode: PairingCode,
         deviceId: String,
@@ -274,7 +276,9 @@ class RemoteControlRepository(
                     "lastCommandResult" to CommandExecutionResult.IDLE.wireValue,
                     "blockingActive" to initialBlockingActive,
                     "alwaysOnEnabled" to alwaysOnEnabled,
-                    "blockedQueriesCount" to blockedQueriesCount.coerceAtLeast(0L),
+                    // Privacy: the counters stay on the protected device. The schema still
+                    // requires this field, so it is always written as 0 (never the real count).
+                    "blockedQueriesCount" to 0L,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -318,6 +322,11 @@ class RemoteControlRepository(
         )
     }
 
+    /**
+     * [blockedQueriesCount] is kept only so existing callers keep compiling; it is deliberately
+     * never uploaded (counters are private to the device owner).
+     */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun reportDeviceTelemetry(
         deviceId: String,
         blockingActive: Boolean,
@@ -337,7 +346,8 @@ class RemoteControlRepository(
                 "executedCommandSeq" to executedCommandSeq.coerceAtLeast(0L),
                 "lastCommandResult" to result.wireValue,
                 "lastCommandError" to if (!errorDetail.isNullOrBlank()) errorDetail.take(200) else FieldValue.delete(),
-                "blockedQueriesCount" to blockedQueriesCount.coerceAtLeast(0L),
+                // Privacy: `blockedQueriesCount` is intentionally NOT sent. The counters are
+                // visible only to the person who owns the device, never to the manager.
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )

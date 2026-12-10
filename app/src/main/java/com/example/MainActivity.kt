@@ -456,6 +456,7 @@ fun SanadMainScaffold(
                 onOpenManageEmergencyPassword = {
                     showManageEmergencyPasswordDialog = true
                 },
+                onVerifyEmergencyPassword = localViewModel::verifyEmergencyPasswordOffline,
                 onChangePath = { localViewModel.reopenOnboarding() },
                 onRequestSignIn = onRequestSignIn,
                 onSignOut = {

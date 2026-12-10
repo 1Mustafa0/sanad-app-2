@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.data.LocalPrefsRepository
+import com.example.policy.DevicePolicyController
 import com.example.vpn.NotificationHelper
 import com.example.vpn.VpnController
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                // Re-enforce Device Owner restrictions first (no-op unless the person enabled them).
+                DevicePolicyController.reapplyIfRequested(appContext)
+
                 val prefs = LocalPrefsRepository(appContext)
                 val config = prefs.getSnapshot()
 

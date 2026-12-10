@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.example.data.LocalPrefsRepository
+import com.example.policy.DevicePolicyController
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -92,7 +93,9 @@ class FamilyBlockVpnService : VpnService() {
 
     override fun onRevoke() {
         Log.w(TAG, "VPN permission revoked by user or another VPN app")
-        stopVpnInternal(clearDesiredFlag = true)
+        // Under the Device Owner lockdown the "desired" flag must survive a revoke, so that
+        // always-on / boot can bring blocking back instead of leaving it off for good.
+        stopVpnInternal(clearDesiredFlag = !DevicePolicyController.isLockdownActive(this))
         super.onRevoke()
     }
 
