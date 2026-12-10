@@ -1,0 +1,57 @@
+name: Build debug APK
+
+# Builds an installable debug APK in the cloud so it can be downloaded and installed
+# straight from a phone (no computer needed). Run it from the Actions tab ("Run workflow")
+# or it runs automatically on every push to the feature branch.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/device-owner-lockdown
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # debug.keystore is git-ignored, but the build requires it. It is cached so every build
+      # is signed with the SAME key; otherwise Android refuses to update an installed build
+      # ("signature mismatch") and the phone would need an uninstall each time.
+      - name: Restore debug keystore
+        id: keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: debug-keystore-v1
+
+      - name: Create debug keystore if missing
+        if: steps.keystore-cache.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkey -v -keystore debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanad-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
