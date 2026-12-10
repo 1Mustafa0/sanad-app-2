@@ -69,6 +69,16 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
 
     private var currentPage = KeyboardPage.ARABIC
     private var isShifted = false
+
+    /** Letters page the user chose globally (Arabic / English / Franco). */
+    private var userLetterPage = KeyboardPage.ARABIC
+    /** Letters page used in the current field (an e-mail field starts as English, say). */
+    private var activeLetterPage = KeyboardPage.ARABIC
+    /** A page the current field demands (numbers → symbols, e-mail / password / URL → English). */
+    private var fieldForcedPage: KeyboardPage? = null
+    private var fieldInputType = 0
+    /** False in password / e-mail / URL / name / number fields: no suggestions, autocorrect, Franco or glide. */
+    private var suggestionsAllowed = true
     private var activePanel = ImePanelMode.KEYS
     private var kbPrefs = KeyboardPreferences()
     private var cachedCustomBgBitmap: Bitmap? = null
@@ -188,7 +198,16 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         super.onStartInput(attribute, restarting)
         slidingBuffer.setLength(0)
         currentWordBuffer.setLength(0)
-        isPasswordInput = WaqfaSearchDetector.isPasswordField(attribute?.inputType ?: 0)
+        previousWord = ""
+        fieldInputType = attribute?.inputType ?: 0
+        isPasswordInput = WaqfaSearchDetector.isPasswordField(fieldInputType)
+        suggestionsAllowed = ImeInputLogic.suggestionsAllowed(fieldInputType)
+        fieldForcedPage = ImeInputLogic.forcedPageFor(fieldInputType)
+        if (!restarting) {
+            val forced = fieldForcedPage
+            activeLetterPage = if (forced != null && forced != KeyboardPage.SYMBOLS) forced else userLetterPage
+            currentPage = forced ?: activeLetterPage
+        }
     }
 
     override fun onStartInputView(attribute: EditorInfo?, restarting: Boolean) {
@@ -196,6 +215,14 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         isPasswordInput = WaqfaSearchDetector.isPasswordField(attribute?.inputType ?: 0)
         kbPrefs = keyboardStore.loadPreferences()
         reloadCustomBgIfNeeded()
+        // The Franco page only exists while Franco mode is on.
+        if (!kbPrefs.francoModeEnabled) {
+            if (userLetterPage == KeyboardPage.FRANCO) userLetterPage = KeyboardPage.ARABIC
+            if (activeLetterPage == KeyboardPage.FRANCO) activeLetterPage = KeyboardPage.ARABIC
+            if (currentPage == KeyboardPage.FRANCO) currentPage = KeyboardPage.ARABIC
+        }
+        if (!restarting) isShifted = shouldAutoShift()
+        syncWordStateFromEditor()
         refreshActiveSurface()
         updateLockOverlayVisibility()
     }
@@ -204,7 +231,76 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         super.onFinishInput()
         slidingBuffer.setLength(0)
         currentWordBuffer.setLength(0)
+        previousWord = ""
     }
+
+    /** The editor confirms every text/cursor change here, so word state is re-derived from it. */
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (isMandatoryLocked) return
+        syncWordStateFromEditor()
+        if (!isShifted && shouldAutoShift()) setShifted(true)
+        updateSuggestionsStrip()
+    }
+
+    /**
+     * Re-reads the word before the cursor from the editor so suggestions, autocorrect and the
+     * next-word context stay correct after backspace, cursor moves, taps and pastes.
+     * Never reads the field when suggestions are off (password, e-mail, ...).
+     */
+    private fun syncWordStateFromEditor() {
+        if (!suggestionsAllowed) {
+            currentWordBuffer.setLength(0)
+            previousWord = ""
+            return
+        }
+        val before = currentInputConnection?.getTextBeforeCursor(40, 0) ?: return
+        val token = ImeInputLogic.trailingWord(before, allowFrancoDigits = currentPage == KeyboardPage.FRANCO)
+        currentWordBuffer.setLength(0)
+        currentWordBuffer.append(token)
+        previousWord = ImeInputLogic.previousWord(before, token)
+    }
+
+    /** Capitalise the first English letter of a sentence when the field asks for it. */
+    private fun shouldAutoShift(): Boolean {
+        if (currentPage != KeyboardPage.ENGLISH || !suggestionsAllowed) return false
+        val ic = currentInputConnection ?: return false
+        return runCatching { ic.getCursorCapsMode(fieldInputType) != 0 }.getOrDefault(false)
+    }
+
+    private fun setShifted(value: Boolean) {
+        isShifted = value
+        keyboardCanvasView?.let { configureKeyboardView(it) }
+    }
+
+    private fun configureKeyboardView(view: ImeKeyboardCanvasView) {
+        view.configure(
+            theme = kbPrefs.themePreset,
+            backgroundBitmap = cachedCustomBgBitmap,
+            page = currentPage,
+            shifted = isShifted,
+            numberRow = kbPrefs.showNumberRow,
+            glideEnabled = kbPrefs.glideTypingEnabled && suggestionsAllowed,
+            scale = kbPrefs.heightScale,
+            langKeyLabel = languageKeyLabel(),
+            lettersKeyLabel = if (activeLetterPage == KeyboardPage.ARABIC) "أبج" else "ABC",
+        )
+    }
+
+    /** The language key is labelled with the page it will switch to. */
+    private fun languageKeyLabel(): String =
+        when (ImeInputLogic.nextLetterPage(activeLetterPage, kbPrefs.francoModeEnabled)) {
+            KeyboardPage.ARABIC, KeyboardPage.SYMBOLS -> "عربي"
+            KeyboardPage.ENGLISH -> "EN"
+            KeyboardPage.FRANCO -> "FR→ع"
+        }
 
     private fun buildTopBarAndSuggestions(): LinearLayout {
         val wrapper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -280,15 +376,7 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         if (activePanel == ImePanelMode.KEYS) {
             val kbView = keyboardCanvasView ?: return
             (kbView.parent as? FrameLayout)?.removeView(kbView)
-            kbView.configure(
-                theme = theme,
-                backgroundBitmap = cachedCustomBgBitmap,
-                page = currentPage,
-                shifted = isShifted,
-                numberRow = kbPrefs.showNumberRow,
-                glideEnabled = kbPrefs.glideTypingEnabled,
-                scale = kbPrefs.heightScale,
-            )
+            configureKeyboardView(kbView)
             val displayWidth = resources.displayMetrics.widthPixels
             val lp = when (kbPrefs.layoutMode) {
                 KeyboardLayoutMode.STANDARD -> FrameLayout.LayoutParams(
@@ -448,14 +536,17 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         val theme = kbPrefs.themePreset
 
         val isArabicLayout = currentPage == KeyboardPage.ARABIC
-        val isFranco = currentPage == KeyboardPage.FRANCO || kbPrefs.francoModeEnabled
-        val suggestions = SanadDictionaryAndTextEngine.suggestWords(
-            currentToken = currentWordBuffer.toString(),
-            previousWord = previousWord,
-            isArabicPage = isArabicLayout,
-            isFrancoMode = isFranco && !isArabicLayout,
-            autoCorrectEnabled = kbPrefs.autoCorrectEnabled,
-        )
+        val suggestions = if (!suggestionsAllowed || currentPage == KeyboardPage.SYMBOLS) {
+            emptyList()
+        } else {
+            SanadDictionaryAndTextEngine.suggestWords(
+                currentToken = currentWordBuffer.toString(),
+                previousWord = previousWord,
+                isArabicPage = isArabicLayout,
+                isFrancoMode = currentPage == KeyboardPage.FRANCO,
+                autoCorrectEnabled = kbPrefs.autoCorrectEnabled,
+            )
+        }
 
         val statusBadge = TextView(this).apply {
             text = if (isWaqfaConsentAccepted) "وقفة 🛡️" else "سَنَد"
@@ -503,55 +594,77 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
 
     override fun onKeyCharacter(charText: String) {
         if (charText == " ") {
-            commitSpaceWithSmartTransform()
+            commitWord(" ")
+            return
+        }
+        // Punctuation right after a word completes it first (autocorrect), exactly like space.
+        if (suggestionsAllowed &&
+            currentWordBuffer.isNotEmpty() &&
+            ImeInputLogic.isWordBoundaryPunctuation(charText)
+        ) {
+            commitWord(charText)
             return
         }
         commitTextAndScan(charText)
-        currentWordBuffer.append(charText)
+        if (isMandatoryLocked) return
+        trackTypedCharacter(charText)
         if (isShifted && (currentPage == KeyboardPage.ENGLISH || currentPage == KeyboardPage.FRANCO)) {
-            isShifted = false
-            keyboardCanvasView?.configure(
-                theme = kbPrefs.themePreset,
-                backgroundBitmap = cachedCustomBgBitmap,
-                page = currentPage,
-                shifted = false,
-                numberRow = kbPrefs.showNumberRow,
-                glideEnabled = kbPrefs.glideTypingEnabled,
-                scale = kbPrefs.heightScale,
-            )
+            setShifted(false)
         }
         updateSuggestionsStrip()
     }
 
-    private fun commitSpaceWithSmartTransform() {
+    /** Letters extend the current word; anything else (digit, symbol) ends it. */
+    private fun trackTypedCharacter(charText: String) {
+        if (!suggestionsAllowed) return
+        val francoDigits = currentPage == KeyboardPage.FRANCO
+        when {
+            ImeInputLogic.isWordCharacters(charText, francoDigits) -> currentWordBuffer.append(charText)
+            (charText == "'" || charText == "’") && currentWordBuffer.isNotEmpty() -> currentWordBuffer.append(charText)
+            else -> currentWordBuffer.setLength(0)
+        }
+    }
+
+    /**
+     * Ends the current word with [trailer] (a space or punctuation): Franco words become Arabic
+     * (Franco page only), other words are autocorrected. Never touches fields where
+     * suggestions are off (passwords, e-mail, URLs, names, numbers).
+     */
+    private fun commitWord(trailer: String) {
         if (isMandatoryLocked) {
             launchHelpNowActivity()
             return
         }
         val ic = currentInputConnection ?: return
         val word = currentWordBuffer.toString()
-        val isArabicLayout = currentPage == KeyboardPage.ARABIC
-        val shouldFranco = kbPrefs.francoModeEnabled && (currentPage == KeyboardPage.FRANCO || (!isArabicLayout && SanadDictionaryAndTextEngine.looksLikeFrancoToken(word)))
+        val isArabicPage = currentPage == KeyboardPage.ARABIC
+        val francoPage = currentPage == KeyboardPage.FRANCO && kbPrefs.francoModeEnabled
 
-        if (word.isNotBlank() && (kbPrefs.autoCorrectEnabled || shouldFranco)) {
-            val transformed = SanadDictionaryAndTextEngine.autocorrectCompletedWord(
-                rawWord = word,
-                isArabicPage = isArabicLayout,
-                isFrancoMode = shouldFranco,
-            )
+        if (suggestionsAllowed && word.length >= 2) {
+            val transformed = when {
+                francoPage && SanadDictionaryAndTextEngine.looksLikeFrancoToken(word) ->
+                    SanadDictionaryAndTextEngine.transliterateFrancoWord(word)
+                kbPrefs.autoCorrectEnabled ->
+                    SanadDictionaryAndTextEngine.autocorrectCompletedWord(
+                        rawWord = word,
+                        isArabicPage = isArabicPage,
+                        isFrancoMode = false,
+                    )
+                else -> word
+            }
             if (transformed != word) {
                 ic.deleteSurroundingText(word.length, 0)
-                ic.commitText("$transformed ", 1)
+                ic.commitText(transformed + trailer, 1)
                 previousWord = transformed
                 currentWordBuffer.setLength(0)
-                appendToWaqfaBufferAndScan("$transformed ")
+                appendToWaqfaBufferAndScan(transformed + trailer)
                 updateSuggestionsStrip()
                 return
             }
         }
         if (word.isNotBlank()) previousWord = word
         currentWordBuffer.setLength(0)
-        commitTextAndScan(" ")
+        commitTextAndScan(trailer)
         updateSuggestionsStrip()
     }
 
@@ -590,9 +703,16 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
     override fun onBackspace() {
         if (isMandatoryLocked) return
         val ic = currentInputConnection ?: return
-        val selected = ic.getSelectedText(0)
-        if (TextUtils.isEmpty(selected)) {
-            ic.deleteSurroundingText(1, 0)
+        if (TextUtils.isEmpty(ic.getSelectedText(0))) {
+            val hasTextBefore = !ic.getTextBeforeCursor(1, 0).isNullOrEmpty()
+            if (hasTextBefore) {
+                // Code points, so emoji (surrogate pairs) are removed whole, not half.
+                ic.deleteSurroundingTextInCodePoints(1, 0)
+            } else {
+                // Nothing before the cursor: let the app handle DEL itself (chips, empty-field back).
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            }
         } else {
             ic.commitText("", 1)
         }
@@ -612,12 +732,19 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         }
         if (isWaqfaConsentAccepted && !isPasswordInput && checkAndTriggerIfSensitive()) return
         val ic = currentInputConnection ?: return
-        val action = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-        if (action == EditorInfo.IME_ACTION_SEARCH ||
-            action == EditorInfo.IME_ACTION_GO ||
-            action == EditorInfo.IME_ACTION_SEND ||
-            action == EditorInfo.IME_ACTION_DONE
-        ) {
+        val imeOptions = currentInputEditorInfo?.imeOptions ?: 0
+        val action = imeOptions and EditorInfo.IME_MASK_ACTION
+        // Multi-line editors set NO_ENTER_ACTION: Enter must insert a new line there.
+        val enterIsAction = (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0 &&
+            (
+                action == EditorInfo.IME_ACTION_SEARCH ||
+                    action == EditorInfo.IME_ACTION_GO ||
+                    action == EditorInfo.IME_ACTION_SEND ||
+                    action == EditorInfo.IME_ACTION_DONE ||
+                    action == EditorInfo.IME_ACTION_NEXT ||
+                    action == EditorInfo.IME_ACTION_PREVIOUS
+                )
+        if (enterIsAction) {
             ic.performEditorAction(action)
         } else {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
@@ -629,23 +756,28 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
     }
 
     override fun onToggleLanguagePage() {
-        currentPage = when (currentPage) {
-            KeyboardPage.ARABIC -> KeyboardPage.ENGLISH
-            KeyboardPage.ENGLISH -> KeyboardPage.FRANCO
-            KeyboardPage.FRANCO -> KeyboardPage.ARABIC
-            KeyboardPage.SYMBOLS -> KeyboardPage.ARABIC
-        }
+        val next = ImeInputLogic.nextLetterPage(activeLetterPage, kbPrefs.francoModeEnabled)
+        activeLetterPage = next
+        // A field that forces English (e-mail, password) must not change the user's own choice.
+        val forced = fieldForcedPage
+        if (forced == null || forced == KeyboardPage.SYMBOLS) userLetterPage = next
+        currentPage = next
+        isShifted = shouldAutoShift()
+        currentWordBuffer.setLength(0)
+        syncWordStateFromEditor()
         refreshActiveSurface()
     }
 
     override fun onToggleSymbolsPage() {
-        currentPage = if (currentPage == KeyboardPage.SYMBOLS) KeyboardPage.ARABIC else KeyboardPage.SYMBOLS
+        // Leaving symbols returns to the letters page you came from, not always Arabic.
+        currentPage = if (currentPage == KeyboardPage.SYMBOLS) activeLetterPage else KeyboardPage.SYMBOLS
+        isShifted = shouldAutoShift()
+        syncWordStateFromEditor()
         refreshActiveSurface()
     }
 
     override fun onToggleShift() {
-        isShifted = !isShifted
-        refreshActiveSurface()
+        setShifted(!isShifted)
     }
 
     private fun recognizeHandwriting() {
@@ -800,6 +932,8 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
     }
 
     private fun readEditableContextText(): String {
+        // Never read password fields: this text is sent to the cloud AI / translation tools.
+        if (isPasswordInput) return ""
         val ic = currentInputConnection ?: return ""
         val selected = ic.getSelectedText(0)?.toString().orEmpty()
         if (selected.isNotBlank()) return selected

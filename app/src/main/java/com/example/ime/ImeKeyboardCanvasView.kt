@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
@@ -72,6 +73,8 @@ class ImeKeyboardCanvasView(
     private var showNumberRow: Boolean = true
     private var glideTypingEnabled: Boolean = true
     private var heightScale: Float = 1.0f
+    private var langKeyLabel: String? = null
+    private var lettersKeyLabel: String? = null
 
     private val keyRects = ArrayList<KeyRect>()
     private val swipeTrail = ArrayList<SwipePoint>()
@@ -84,6 +87,7 @@ class ImeKeyboardCanvasView(
     private var downY = 0f
 
     private var backspaceRepeatRunnable: Runnable? = null
+    private var backspaceDidRepeat = false
 
     private val keyFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val keyTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -108,6 +112,8 @@ class ImeKeyboardCanvasView(
         numberRow: Boolean,
         glideEnabled: Boolean,
         scale: Float,
+        langKeyLabel: String? = null,
+        lettersKeyLabel: String? = null,
     ) {
         val heightChanged = this.showNumberRow != numberRow || abs(this.heightScale - scale) > 0.01f
         this.themePreset = theme
@@ -117,6 +123,8 @@ class ImeKeyboardCanvasView(
         this.showNumberRow = numberRow
         this.glideTypingEnabled = glideEnabled
         this.heightScale = scale.coerceIn(0.85f, 1.25f)
+        this.langKeyLabel = langKeyLabel
+        this.lettersKeyLabel = lettersKeyLabel
 
         rebuildKeyRects(width, height)
         if (heightChanged) {
@@ -162,7 +170,8 @@ class ImeKeyboardCanvasView(
             } else {
                 ENGLISH_ROWS
             }
-            KeyboardPage.SYMBOLS -> SYMBOL_ROWS
+            // With the number row on, digits are already on top: show extra symbols instead.
+            KeyboardPage.SYMBOLS -> if (showNumberRow) SYMBOL_ROWS_WITH_NUMBER_ROW else SYMBOL_ROWS
         }
 
         val allRowsCount = (if (showNumberRow) 1 else 0) + letterRows.size + 1
@@ -244,7 +253,7 @@ class ImeKeyboardCanvasView(
         val yTop = padV + currentRowIdx * rowH + gap / 2f
         val yBottom = padV + (currentRowIdx + 1) * rowH - gap / 2f
         val usableW = totalW - padH * 2f
-        val langLabel = when (currentPage) {
+        val langLabel = langKeyLabel ?: when (currentPage) {
             KeyboardPage.ARABIC -> "EN"
             KeyboardPage.ENGLISH -> "FR→ع"
             KeyboardPage.FRANCO -> "عربي"
@@ -257,9 +266,9 @@ class ImeKeyboardCanvasView(
         }
 
         val bottomSpecs = listOf(
-            Triple(if (currentPage == KeyboardPage.SYMBOLS) "أبج" else "?123", 1.35f, KeyAction.SYMBOLS),
+            Triple(if (currentPage == KeyboardPage.SYMBOLS) (lettersKeyLabel ?: "أبج") else "?123", 1.35f, KeyAction.SYMBOLS),
             Triple(langLabel, 1.45f, KeyAction.LANG),
-            Triple(",", 0.85f, KeyAction.CHAR),
+            Triple(if (currentPage == KeyboardPage.ARABIC) "،" else ",", 0.85f, KeyAction.CHAR),
             Triple(spaceLabel, 4.1f, KeyAction.SPACE),
             Triple(".", 0.85f, KeyAction.CHAR),
             Triple("↵", 1.5f, KeyAction.ENTER),
@@ -426,8 +435,13 @@ class ImeKeyboardCanvasView(
                         .map { KeyHitBox(it.label, it.rect.centerX(), it.rect.centerY()) }
                     listener?.onSwipeWordGesture(swipeTrail.toList(), letterBoxes)
                 } else if (!isSpaceCursorDragging) {
-                    val releaseHit = findKeyAt(x, y) ?: activePointerKey
-                    if (releaseHit != null) {
+                    // Type the key that was pressed (and highlighted), so a sloppy tap that slides
+                    // slightly onto a neighbouring key still types what the user aimed at.
+                    val releaseHit = activePointerKey ?: findKeyAt(x, y)
+                    // A held backspace already repeated: releasing must not delete once more.
+                    val swallowedByRepeat = releaseHit?.action == KeyAction.BACKSPACE && backspaceDidRepeat
+                    if (releaseHit != null && !swallowedByRepeat) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         dispatchKeyAction(releaseHit)
                     }
                 }
@@ -470,9 +484,11 @@ class ImeKeyboardCanvasView(
 
     private fun scheduleBackspaceRepeat() {
         cancelBackspaceRepeat()
+        backspaceDidRepeat = false
         val runnable = object : Runnable {
             override fun run() {
                 if (activePointerKey?.action == KeyAction.BACKSPACE) {
+                    backspaceDidRepeat = true
                     listener?.onBackspaceRepeat()
                     postDelayed(this, 65L)
                 }
@@ -501,6 +517,12 @@ class ImeKeyboardCanvasView(
             listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
             listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
             listOf("z", "x", "c", "v", "b", "n", "m"),
+        )
+
+        private val SYMBOL_ROWS_WITH_NUMBER_ROW = listOf(
+            listOf("~", "`", "|", "^", "=", "{", "}", "[", "]", "\\"),
+            listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/"),
+            listOf("*", "\"", "'", ":", ";", "!", "?", "،", "؛"),
         )
 
         private val SYMBOL_ROWS = listOf(

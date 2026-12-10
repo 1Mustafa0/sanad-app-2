@@ -330,7 +330,9 @@ object SanadDictionaryAndTextEngine {
             .minByOrNull { it.second }
             ?.first
 
-        return best ?: rawWord
+        if (best == null) return rawWord
+        // Keep a leading capital: "Helo" -> "Hello", not "hello".
+        return if (clean.first().isUpperCase()) best.replaceFirstChar { it.uppercase() } else best
     }
 
     /**
