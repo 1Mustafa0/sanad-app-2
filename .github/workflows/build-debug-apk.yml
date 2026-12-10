@@ -42,6 +42,24 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
+      # The real Firebase settings are injected by AI Studio and are not in the repo, so the build
+      # fails on R.string.default_web_client_id. These PLACEHOLDER values are written at build
+      # time only (debug source set, never committed). The resulting APK runs the LOCAL features
+      # (blocking, Device Owner card); Google sign-in and pairing with a friend will NOT work.
+      - name: Write placeholder Firebase resources (test build only)
+        run: |
+          mkdir -p app/src/debug/res/values
+          cat > app/src/debug/res/values/ci_firebase_placeholder.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="default_web_client_id" translatable="false">000000000000-placeholder.apps.googleusercontent.com</string>
+              <string name="google_app_id" translatable="false">1:000000000000:android:0000000000000000</string>
+              <string name="google_api_key" translatable="false">PLACEHOLDER_NOT_A_REAL_KEY</string>
+              <string name="gcm_defaultSenderId" translatable="false">000000000000</string>
+              <string name="project_id" translatable="false">sanad-ci-placeholder</string>
+          </resources>
+          XML
+
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
@@ -51,7 +69,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: sanad-debug-apk
+          name: sanad-test-apk-local-only
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
