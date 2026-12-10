@@ -63,6 +63,10 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
     private val currentWordBuffer = StringBuilder()
     private var previousWord = ""
 
+    /** The word the last swipe typed, and the other candidates the user can swap it for. */
+    private var lastSwipeWord = ""
+    private var swipeAlternatives: List<String> = emptyList()
+
     private var isPasswordInput = false
     private var isWaqfaConsentAccepted = false
     private var isMandatoryLocked = false
@@ -199,6 +203,7 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         slidingBuffer.setLength(0)
         currentWordBuffer.setLength(0)
         previousWord = ""
+        clearSwipeAlternatives()
         fieldInputType = attribute?.inputType ?: 0
         isPasswordInput = WaqfaSearchDetector.isPasswordField(fieldInputType)
         suggestionsAllowed = ImeInputLogic.suggestionsAllowed(fieldInputType)
@@ -536,7 +541,10 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         val theme = kbPrefs.themePreset
 
         val isArabicLayout = currentPage == KeyboardPage.ARABIC
-        val suggestions = if (!suggestionsAllowed || currentPage == KeyboardPage.SYMBOLS) {
+        val swipeMode = swipeAlternatives.isNotEmpty() && currentWordBuffer.isEmpty()
+        val suggestions = if (swipeMode) {
+            swipeAlternatives
+        } else if (!suggestionsAllowed || currentPage == KeyboardPage.SYMBOLS) {
             emptyList()
         } else {
             SanadDictionaryAndTextEngine.suggestWords(
@@ -569,7 +577,9 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                         setMargins(dp(2), 0, dp(2), 0)
                     }
-                    setOnClickListener { applySuggestionWord(word) }
+                    setOnClickListener {
+                        if (swipeMode) applySwipeAlternative(word) else applySuggestionWord(word)
+                    }
                 }
             )
         }
@@ -593,6 +603,7 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
     }
 
     override fun onKeyCharacter(charText: String) {
+        clearSwipeAlternatives()
         if (charText == " ") {
             commitWord(" ")
             return
@@ -677,7 +688,7 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
             path = points,
             keyBoxes = keyBoxes,
             isArabicPage = currentPage == KeyboardPage.ARABIC,
-            isFrancoMode = currentPage == KeyboardPage.FRANCO || kbPrefs.francoModeEnabled,
+            isFrancoMode = currentPage == KeyboardPage.FRANCO,
         )
         val topWord = candidates.firstOrNull() ?: return
         val ic = currentInputConnection ?: return
@@ -688,10 +699,42 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
         previousWord = topWord
         currentWordBuffer.setLength(0)
         appendToWaqfaBufferAndScan(insertion)
+        lastSwipeWord = topWord
+        swipeAlternatives = candidates.drop(1)
         updateSuggestionsStrip()
     }
 
+    /** Replaces the word the last swipe typed with one of its alternatives. */
+    private fun applySwipeAlternative(word: String) {
+        if (isMandatoryLocked) {
+            launchHelpNowActivity()
+            return
+        }
+        val ic = currentInputConnection ?: return
+        val typed = "$lastSwipeWord "
+        val before = ic.getTextBeforeCursor(typed.length, 0)?.toString().orEmpty()
+        if (lastSwipeWord.isEmpty() || before != typed) {
+            clearSwipeAlternatives()
+            updateSuggestionsStrip()
+            return
+        }
+        ic.deleteSurroundingText(typed.length, 0)
+        ic.commitText("$word ", 1)
+        previousWord = word
+        appendToWaqfaBufferAndScan("$word ")
+        // Keep the others on offer, with the word just replaced now one of them.
+        swipeAlternatives = (swipeAlternatives - word) + lastSwipeWord
+        lastSwipeWord = word
+        updateSuggestionsStrip()
+    }
+
+    private fun clearSwipeAlternatives() {
+        lastSwipeWord = ""
+        swipeAlternatives = emptyList()
+    }
+
     override fun onCursorMoveSteps(stepsDelta: Int) {
+        clearSwipeAlternatives()
         val ic = currentInputConnection ?: return
         val keyCode = if (stepsDelta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
         repeat(kotlin.math.abs(stepsDelta).coerceAtMost(8)) {
@@ -702,6 +745,7 @@ class WaqfaImeService : InputMethodService(), ImeKeyboardCanvasView.Listener {
 
     override fun onBackspace() {
         if (isMandatoryLocked) return
+        clearSwipeAlternatives()
         val ic = currentInputConnection ?: return
         if (TextUtils.isEmpty(ic.getSelectedText(0))) {
             val hasTextBefore = !ic.getTextBeforeCursor(1, 0).isNullOrEmpty()

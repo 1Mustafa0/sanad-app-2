@@ -21,6 +21,10 @@ data class SwipePoint(
  */
 object SanadDictionaryAndTextEngine {
 
+    const val MAX_SWIPE_CANDIDATES = 4
+    private const val SWIPE_SHAPE_SAMPLES = 32
+    private const val MAX_SWIPE_SHAPE_DIST = 1.8f
+
     val ARABIC_WORDS: List<String> = listOf(
         "السلام", "عليكم", "ورحمة", "الله", "وبركاته", "صباح", "الخير", "النور", "مساء",
         "أهلاً", "مرحباً", "كيف", "حالك", "أخبارك", "الحمد", "بخير", "شكراً", "جزيلاً",
@@ -336,7 +340,10 @@ object SanadDictionaryAndTextEngine {
     }
 
     /**
-     * Decodes a continuous finger swipe path across key centers into ranked candidate words.
+     * Decodes a finger swipe into ranked candidate words by comparing the SHAPE of the whole path
+     * with the ideal path through each dictionary word's key centres (resampled to the same
+     * number of points), so fast swipes with sparse touch samples and keys flown over on the way
+     * do not matter. Returns up to [MAX_SWIPE_CANDIDATES] words, best first.
      */
     fun decodeSwipePath(
         path: List<SwipePoint>,
@@ -346,24 +353,15 @@ object SanadDictionaryAndTextEngine {
     ): List<String> {
         if (path.size < 3 || keyBoxes.isEmpty()) return emptyList()
 
-        // Map each path sample to nearest key label, deduplicating consecutive repeats
-        val sampledKeys = ArrayList<String>(path.size)
-        val sampledBoxes = ArrayList<KeyHitBox>(path.size)
-        for (pt in path) {
-            val nearest = keyBoxes.minByOrNull { box -> hypot(pt.x - box.centerX, pt.y - box.centerY) } ?: continue
-            val label = nearest.label.lowercase()
-            if (sampledKeys.lastOrNull() != label) {
-                sampledKeys.add(label)
-                sampledBoxes.add(nearest)
-            }
-        }
-        if (sampledKeys.size < 2) return emptyList()
-
-        val startBox = sampledBoxes.first()
-        val endBox = sampledBoxes.last()
+        val keyWidth = estimateKeyWidth(keyBoxes)
+        val userPoints = path.map { it.x to it.y }
+        val userLength = polylineLength(userPoints)
+        if (userLength < keyWidth * 0.5f) return emptyList()
+        val userShape = resample(userPoints, SWIPE_SHAPE_SAMPLES)
+        val start = userPoints.first()
+        val end = userPoints.last()
         val boxMap = keyBoxes.associateBy { it.label.lowercase() }
-        val spanX = (keyBoxes.maxOf { it.centerX } - keyBoxes.minOf { it.centerX }).coerceAtLeast(350f)
-        val maxEndpointDist = (spanX * 0.48f).coerceAtLeast(165f)
+        val maxEndpointDist = keyWidth * 2.2f
 
         val candidatesPool: List<Pair<String, String>> = when {
             isArabicPage -> ARABIC_WORDS.map { it to normalizeForArabicSwipe(it) }
@@ -373,51 +371,84 @@ object SanadDictionaryAndTextEngine {
         }
 
         val scored = ArrayList<Pair<String, Float>>()
-        for ((displayWord, keyStream) in candidatesPool) {
-            if (keyStream.length < 2) continue
-            val collapsedStream = buildString(keyStream.length) {
-                for (ch in keyStream) {
-                    if (isEmpty() || last() != ch) append(ch)
-                }
+        candidates@ for ((displayWord, keyStream) in candidatesPool) {
+            val collapsed = buildString(keyStream.length) {
+                for (ch in keyStream) if (isEmpty() || last() != ch) append(ch)
             }
-            if (collapsedStream.length < 2) continue
+            if (collapsed.length < 2) continue
 
-            val firstKey = collapsedStream.first().toString()
-            val lastKey = collapsedStream.last().toString()
-            val firstBox = boxMap[firstKey] ?: continue
-            val lastBox = boxMap[lastKey] ?: continue
-
-            val startDist = hypot(startBox.centerX - firstBox.centerX, startBox.centerY - firstBox.centerY)
-            val endDist = hypot(endBox.centerX - lastBox.centerX, endBox.centerY - lastBox.centerY)
-            if (startDist > maxEndpointDist || endDist > maxEndpointDist) continue
-
-            // Subsequence alignment along sampledKeys (collapsed double letters match single key swipe)
-            var pathIdx = 0
-            var matched = 0
-            for (ch in collapsedStream) {
-                val target = ch.toString()
-                var searchIdx = pathIdx
-                while (searchIdx < sampledKeys.size && sampledKeys[searchIdx] != target) {
-                    searchIdx++
-                }
-                if (searchIdx < sampledKeys.size) {
-                    matched++
-                    pathIdx = searchIdx + 1
-                }
+            val centres = ArrayList<Pair<Float, Float>>(collapsed.length)
+            for (ch in collapsed) {
+                val box = boxMap[ch.toString()] ?: continue@candidates
+                centres.add(box.centerX to box.centerY)
             }
-            val matchRatio = matched.toFloat() / collapsedStream.length.toFloat()
-            if (matchRatio < 0.65f) continue
+            if (hypot(start.first - centres.first().first, start.second - centres.first().second) > maxEndpointDist) continue
+            if (hypot(end.first - centres.last().first, end.second - centres.last().second) > maxEndpointDist) continue
 
-            val lengthPenalty = abs(sampledKeys.size - collapsedStream.length) * 0.08f
-            val score = (matchRatio * 10f) - ((startDist + endDist) / 140f) - lengthPenalty
-            scored.add(displayWord to score)
+            val idealLength = polylineLength(centres)
+            if (idealLength < 1f) continue
+            val idealShape = resample(centres, SWIPE_SHAPE_SAMPLES)
+            var sum = 0f
+            for (i in 0 until SWIPE_SHAPE_SAMPLES) {
+                sum += hypot(userShape[i].first - idealShape[i].first, userShape[i].second - idealShape[i].second)
+            }
+            val shapeDist = sum / SWIPE_SHAPE_SAMPLES / keyWidth // in key widths
+            if (shapeDist > MAX_SWIPE_SHAPE_DIST) continue
+
+            // A word whose natural path length is far from what was drawn is unlikely.
+            val lengthPenalty = abs(kotlin.math.ln(userLength / idealLength)) * 0.4f
+            scored.add(displayWord to -(shapeDist + lengthPenalty))
         }
 
         return scored
             .sortedByDescending { it.second }
             .map { it.first }
             .distinct()
-            .take(3)
+            .take(MAX_SWIPE_CANDIDATES)
+    }
+
+    /** Width of one key, from the smallest horizontal gap between neighbours in the same row. */
+    private fun estimateKeyWidth(keyBoxes: List<KeyHitBox>): Float {
+        var best = Float.MAX_VALUE
+        keyBoxes.groupBy { (it.centerY / 4f).toInt() }.values.forEach { row ->
+            val xs = row.map { it.centerX }.sorted()
+            for (i in 1 until xs.size) {
+                val gap = xs[i] - xs[i - 1]
+                if (gap > 1f && gap < best) best = gap
+            }
+        }
+        return if (best == Float.MAX_VALUE) 60f else best
+    }
+
+    private fun polylineLength(points: List<Pair<Float, Float>>): Float {
+        var total = 0f
+        for (i in 1 until points.size) {
+            total += hypot(points[i].first - points[i - 1].first, points[i].second - points[i - 1].second)
+        }
+        return total
+    }
+
+    /** [count] points evenly spaced along the polyline (first and last point included). */
+    private fun resample(points: List<Pair<Float, Float>>, count: Int): List<Pair<Float, Float>> {
+        val total = polylineLength(points)
+        if (points.size < 2 || total <= 0f) return List(count) { points.first() }
+        val cumulative = FloatArray(points.size)
+        for (i in 1 until points.size) {
+            cumulative[i] = cumulative[i - 1] +
+                hypot(points[i].first - points[i - 1].first, points[i].second - points[i - 1].second)
+        }
+        val out = ArrayList<Pair<Float, Float>>(count)
+        var seg = 1
+        for (n in 0 until count) {
+            val target = total * n / (count - 1)
+            while (seg < points.size - 1 && cumulative[seg] < target) seg++
+            val segLen = cumulative[seg] - cumulative[seg - 1]
+            val t = if (segLen > 0f) ((target - cumulative[seg - 1]) / segLen).coerceIn(0f, 1f) else 0f
+            val p0 = points[seg - 1]
+            val p1 = points[seg]
+            out.add((p0.first + (p1.first - p0.first) * t) to (p0.second + (p1.second - p0.second) * t))
+        }
+        return out
     }
 
     private fun normalizeForArabicSwipe(word: String): String {

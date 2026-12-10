@@ -85,4 +85,37 @@ class ImeInputLogicTest {
             SanadDictionaryAndTextEngine.autocorrectCompletedWord("Helo", isArabicPage = false, isFrancoMode = false),
         )
     }
+
+    private val swipeKeys = listOf(
+        KeyHitBox("h", 100f, 100f),
+        KeyHitBox("e", 200f, 50f),
+        KeyHitBox("l", 300f, 100f),
+        KeyHitBox("o", 400f, 50f),
+        KeyHitBox("a", 50f, 100f),
+        KeyHitBox("t", 250f, 50f),
+    )
+
+    @Test
+    fun `swipe decoder finds the word from a sparse fast path`() {
+        // Only 4 touch samples: far fewer than the keys flown over.
+        val path = listOf(
+            SwipePoint(104f, 96f),
+            SwipePoint(205f, 55f),
+            SwipePoint(296f, 104f),
+            SwipePoint(398f, 54f),
+        )
+        val out = SanadDictionaryAndTextEngine.decodeSwipePath(path, swipeKeys, false, false)
+        assertTrue(out.contains("hello"))
+        assertTrue(out.size <= SanadDictionaryAndTextEngine.MAX_SWIPE_CANDIDATES)
+    }
+
+    @Test
+    fun `swipe decoder rejects a path that starts and ends nowhere near a word`() {
+        val path = listOf(
+            SwipePoint(900f, 900f),
+            SwipePoint(950f, 900f),
+            SwipePoint(1000f, 900f),
+        )
+        assertTrue(SanadDictionaryAndTextEngine.decodeSwipePath(path, swipeKeys, false, false).isEmpty())
+    }
 }
