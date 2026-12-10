@@ -114,7 +114,7 @@ fun HelpNowScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isChildPath = localConfig.sanadPath == SanadPath.PARENTAL_CHILD
+    val isChildPath = false
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }

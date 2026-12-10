@@ -98,7 +98,7 @@ fun ProtectionScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val isChildPath = localConfig.sanadPath == SanadPath.PARENTAL_CHILD
+    val isChildPath = false
     var showWaqfaConsentDialog by rememberSaveable { mutableStateOf(false) }
     val statusColor by animateColorAsState(
         targetValue = if (vpnState.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
@@ -327,7 +327,7 @@ fun ProtectionScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = if (isChildPath) "التحكم في التصفح الآمن" else "حالة الحماية (${localConfig.sanadPath.titleAr})",
+                    text = "حالة الحماية الشخصية",
                     style = MaterialTheme.typography.titleLarge,
                 )
 
@@ -391,6 +391,10 @@ fun ProtectionScreen(
                 }
             }
         }
+
+        WeeklyDnsChartCard(
+            dailyStats = localConfig.dailyDnsStats,
+        )
 
         // Remote Pairing Disclosure Banner
         if (localConfig.isPairedAsProtectedDevice) {

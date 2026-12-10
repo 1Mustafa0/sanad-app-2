@@ -56,7 +56,7 @@ fun SecurityAndInfoScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isChildPath = sanadPath == SanadPath.PARENTAL_CHILD
+    val isChildPath = false
 
     Column(
         modifier = modifier
@@ -66,7 +66,7 @@ fun SecurityAndInfoScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Active Sanad Path Card
+        // Unified Sanad Path Card
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -84,28 +84,20 @@ fun SecurityAndInfoScreen(
                 ) {
                     Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
-                        text = if (isChildPath) "وضع الرقابة الأبوية النشط" else "المسار النشط على الجهاز",
+                        text = "المسار الموحّد النشط",
                         style = MaterialTheme.typography.titleLarge,
                     )
                 }
                 Text(
-                    text = "${sanadPath.titleAr} — ${sanadPath.subtitleAr}",
+                    text = "يجمع هذا الوضع بين التعافي والحماية الشخصية على جهازك، وإدارة الأجهزة الأخرى عن بُعد كـ «مدير» من تبويب «المتابعة والمدير».",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (isPairedAsProtectedDevice) {
-                    Text(
-                        text = "المسار مقفل لأن الجهاز مرتبط بحماية عن بُعد، ولا يتغير إلا بموافقة المدير.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
                 OutlinedButton(
                     onClick = onChangePath,
-                    enabled = !isPairedAsProtectedDevice,
                     modifier = Modifier.testTag("change_sanad_path_button"),
                 ) {
-                    Text(if (isPairedAsProtectedDevice) "مقفل بعد الربط" else "تغيير المسار")
+                    Text("إعادة عرض جولة التعريف والأذونات")
                 }
             }
         }

@@ -101,6 +101,21 @@ fun RemoteControlScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f),
+        ) {
+            Text(
+                text = "المسار الموحّد: استخدم هذا الجهاز للتعافي والحماية الشخصية، أو بدّل إلى وضع «المدير» لمتابعة وإدارة الأجهزة الأخرى عن بُعد.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+
         SingleChoiceSegmentedButtonRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -112,7 +127,7 @@ fun RemoteControlScreen(
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                 modifier = Modifier.testTag("role_protected_button"),
             ) {
-                Text("الجهاز المحمي")
+                Text("هذا الجهاز (تعافي)")
             }
             SegmentedButton(
                 selected = localConfig.appRole == AppRole.MANAGER,
@@ -121,12 +136,12 @@ fun RemoteControlScreen(
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                 modifier = Modifier.testTag("role_manager_button"),
             ) {
-                Text("صديق الرحلة (المدير)")
+                Text("إدارة أجهزة أخرى (مدير)")
             }
         }
         if (isRoleLocked) {
             Text(
-                text = "الدور مقفل على «الجهاز المحمي» بعد الربط، ولا يمكن تغييره إلا عبر المدير.",
+                text = "الدور مقفل على «هذا الجهاز (تعافي)» بعد الربط، ولا يمكن تغييره إلا عبر المدير.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

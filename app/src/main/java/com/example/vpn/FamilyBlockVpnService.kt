@@ -16,11 +16,13 @@ import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +51,8 @@ class FamilyBlockVpnService : VpnService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val writeMutex = Mutex()
     private val forwardLimiter = Semaphore(48)
+    private val pendingTotalQueries = AtomicLong(0L)
+    private val pendingBlockedQueries = AtomicLong(0L)
     private lateinit var prefsRepository: LocalPrefsRepository
 
     override fun onCreate() {
@@ -93,6 +97,7 @@ class FamilyBlockVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        flushPendingStatsSync()
         closeTunnelOnly()
         _state.update { it.copy(isRunning = false, isAlwaysOnSystemStart = false) }
         serviceScope.cancel()
@@ -299,8 +304,38 @@ class FamilyBlockVpnService : VpnService() {
                 sessionFilteredCount = if (blocked) current.sessionFilteredCount + 1L else current.sessionFilteredCount,
             )
         }
+        val queuedTotal = pendingTotalQueries.incrementAndGet()
         if (blocked) {
-            prefsRepository.incrementBlockedCount(1L)
+            pendingBlockedQueries.incrementAndGet()
+        }
+        if (blocked || queuedTotal >= STATS_FLUSH_THRESHOLD) {
+            flushPendingStats()
+        }
+    }
+
+    private suspend fun flushPendingStats() {
+        val totalDelta = pendingTotalQueries.getAndSet(0L)
+        val blockedDelta = pendingBlockedQueries.getAndSet(0L)
+        if (totalDelta > 0L || blockedDelta > 0L) {
+            prefsRepository.recordDnsStats(
+                totalDelta = totalDelta,
+                blockedDelta = blockedDelta,
+            )
+        }
+    }
+
+    private fun flushPendingStatsSync() {
+        val totalDelta = pendingTotalQueries.getAndSet(0L)
+        val blockedDelta = pendingBlockedQueries.getAndSet(0L)
+        if (totalDelta > 0L || blockedDelta > 0L) {
+            runCatching {
+                runBlocking(Dispatchers.IO) {
+                    prefsRepository.recordDnsStats(
+                        totalDelta = totalDelta,
+                        blockedDelta = blockedDelta,
+                    )
+                }
+            }
         }
     }
 
@@ -354,6 +389,7 @@ class FamilyBlockVpnService : VpnService() {
             )
         }
         serviceScope.launch {
+            flushPendingStats()
             if (clearDesiredFlag) {
                 prefsRepository.setBlockingDesiredLocal(false)
             }
@@ -393,6 +429,7 @@ class FamilyBlockVpnService : VpnService() {
         private const val TUN_IPV4_ADDRESS = "10.120.0.1"
         private const val TUN_IPV6_ADDRESS = "fd00:10:120::1"
         private const val DNS_TIMEOUT_MS = 3000
+        private const val STATS_FLUSH_THRESHOLD = 10L
 
         const val ACTION_START = "com.example.vpn.ACTION_START"
         const val ACTION_STOP = "com.example.vpn.ACTION_STOP"

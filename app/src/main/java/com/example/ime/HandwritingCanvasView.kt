@@ -22,18 +22,18 @@ class HandwritingCanvasView(context: Context) : View(context) {
         color = Color.parseColor("#FFFFFF")
     }
     private val guideLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#331E3A8A")
+        color = Color.parseColor("#3312514C")
         strokeWidth = 2f
     }
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E3A8A")
+        color = Color.parseColor("#0C3A36")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         strokeWidth = 10f
     }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#661E3A8A")
+        color = Color.parseColor("#6612514C")
         textAlign = Paint.Align.CENTER
     }
     private val path = Path()

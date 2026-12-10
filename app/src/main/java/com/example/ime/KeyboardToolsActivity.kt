@@ -635,9 +635,8 @@ fun KeyboardToolsScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         listOf(
-                            KeyboardThemePreset.MIDNIGHT_SAPPHIRE,
-                            KeyboardThemePreset.SANAD_PEARL,
-                            KeyboardThemePreset.OCEAN_BREEZE,
+                            KeyboardThemePreset.SANAD_FOREST,
+                            KeyboardThemePreset.SANAD_CREAM,
                             KeyboardThemePreset.MIDNIGHT_SLATE,
                             KeyboardThemePreset.WARM_AMBER,
                         ).forEach { preset ->

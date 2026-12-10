@@ -16,39 +16,29 @@ enum class KeyboardThemePreset(
     val textColor: Int,
     val subTextColor: Int,
 ) {
-    MIDNIGHT_SAPPHIRE(
-        wireValue = "MIDNIGHT_SAPPHIRE",
-        titleAr = "ياقوتي ليلي",
-        backgroundColor = Color.parseColor("#0F172A"),
-        keyColor = Color.parseColor("#1E293B"),
-        accentKeyColor = Color.parseColor("#28354A"),
-        highlightColor = Color.parseColor("#38BDF8"),
-        textColor = Color.parseColor("#F8FAFC"),
-        subTextColor = Color.parseColor("#7DD3FC"),
+    SANAD_FOREST(
+        wireValue = "SANAD_FOREST",
+        titleAr = "أخضر سَنَد",
+        backgroundColor = Color.parseColor("#0C3A36"),
+        keyColor = Color.parseColor("#185C56"),
+        accentKeyColor = Color.parseColor("#0F423E"),
+        highlightColor = Color.parseColor("#8FD3A9"),
+        textColor = Color.parseColor("#F5EBDD"),
+        subTextColor = Color.parseColor("#BDE8C9"),
     ),
-    SANAD_PEARL(
-        wireValue = "SANAD_PEARL",
-        titleAr = "لؤلؤي عصري",
-        backgroundColor = Color.parseColor("#EAEEF6"),
+    SANAD_CREAM(
+        wireValue = "SANAD_CREAM",
+        titleAr = "كريمي نهاري",
+        backgroundColor = Color.parseColor("#EFE5D5"),
         keyColor = Color.parseColor("#FFFFFF"),
-        accentKeyColor = Color.parseColor("#D6DFEE"),
-        highlightColor = Color.parseColor("#2563EB"),
-        textColor = Color.parseColor("#0F172A"),
-        subTextColor = Color.parseColor("#2563EB"),
-    ),
-    OCEAN_BREEZE(
-        wireValue = "OCEAN_BREEZE",
-        titleAr = "سماوي هادئ",
-        backgroundColor = Color.parseColor("#E0F2FE"),
-        keyColor = Color.parseColor("#FFFFFF"),
-        accentKeyColor = Color.parseColor("#BAE6FD"),
-        highlightColor = Color.parseColor("#0284C7"),
-        textColor = Color.parseColor("#0C4A6E"),
-        subTextColor = Color.parseColor("#0284C7"),
+        accentKeyColor = Color.parseColor("#DFD3C1"),
+        highlightColor = Color.parseColor("#12514C"),
+        textColor = Color.parseColor("#103A36"),
+        subTextColor = Color.parseColor("#356862"),
     ),
     MIDNIGHT_SLATE(
         wireValue = "MIDNIGHT_SLATE",
-        titleAr = "داكن كلاسيكي",
+        titleAr = "ليلي داكن",
         backgroundColor = Color.parseColor("#11161D"),
         keyColor = Color.parseColor("#232B36"),
         accentKeyColor = Color.parseColor("#1A2029"),
@@ -58,30 +48,30 @@ enum class KeyboardThemePreset(
     ),
     WARM_AMBER(
         wireValue = "WARM_AMBER",
-        titleAr = "رملي دافئ",
-        backgroundColor = Color.parseColor("#261D17"),
-        keyColor = Color.parseColor("#3D2E24"),
-        accentKeyColor = Color.parseColor("#2F231C"),
-        highlightColor = Color.parseColor("#F59E0B"),
+        titleAr = "دافئ مريح",
+        backgroundColor = Color.parseColor("#261B14"),
+        keyColor = Color.parseColor("#3D2B20"),
+        accentKeyColor = Color.parseColor("#2F2119"),
+        highlightColor = Color.parseColor("#FBBF24"),
         textColor = Color.parseColor("#FEF3C7"),
         subTextColor = Color.parseColor("#FDE68A"),
     ),
     CUSTOM_PHOTO(
         wireValue = "CUSTOM_PHOTO",
         titleAr = "صورة من جهازك",
-        backgroundColor = Color.parseColor("#111827"),
-        keyColor = Color.parseColor("#B81E293B"),
-        accentKeyColor = Color.parseColor("#CC0F172A"),
-        highlightColor = Color.parseColor("#38BDF8"),
+        backgroundColor = Color.parseColor("#141E22"),
+        keyColor = Color.parseColor("#B814262A"),
+        accentKeyColor = Color.parseColor("#CC0D1B1E"),
+        highlightColor = Color.parseColor("#8FD3A9"),
         textColor = Color.parseColor("#FFFFFF"),
-        subTextColor = Color.parseColor("#BAE6FD"),
+        subTextColor = Color.parseColor("#D1FAE5"),
     );
 
     companion object {
         fun fromWire(value: String?): KeyboardThemePreset = when (value) {
-            "SANAD_FOREST" -> MIDNIGHT_SAPPHIRE
-            "SANAD_CREAM" -> SANAD_PEARL
-            else -> entries.firstOrNull { it.wireValue == value } ?: MIDNIGHT_SAPPHIRE
+            "MIDNIGHT_SAPPHIRE" -> SANAD_FOREST
+            "SANAD_PEARL", "OCEAN_BREEZE" -> SANAD_CREAM
+            else -> entries.firstOrNull { it.wireValue == value } ?: SANAD_FOREST
         }
     }
 }
@@ -106,7 +96,7 @@ data class ClipboardEntry(
 )
 
 data class KeyboardPreferences(
-    val themePreset: KeyboardThemePreset = KeyboardThemePreset.MIDNIGHT_SAPPHIRE,
+    val themePreset: KeyboardThemePreset = KeyboardThemePreset.SANAD_FOREST,
     val customPhotoPath: String? = null,
     val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.STANDARD,
     val heightScale: Float = 1.0f,

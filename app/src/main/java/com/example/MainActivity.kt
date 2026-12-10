@@ -219,7 +219,7 @@ fun AppContent(openHelpSignal: Int = 0) {
                     waqfaRefused = decision.waqfaRefused,
                     waqfaConsentAccepted = decision.waqfaConsentAccepted,
                 )
-                useLocalModeWithoutSignIn = decision.path != SanadPath.MANAGER_PARTNER
+                useLocalModeWithoutSignIn = true
             },
         )
         return
@@ -263,7 +263,7 @@ fun SanadMainScaffold(
     val isPasswordSet by localViewModel.isPasswordSet.collectAsStateWithLifecycle()
     val isEmergencyPasswordSet by localViewModel.isEmergencyPasswordSet.collectAsStateWithLifecycle()
     val localStatusMessage by localViewModel.statusMessage.collectAsStateWithLifecycle()
-    val isChildPath = localConfig.sanadPath == SanadPath.PARENTAL_CHILD
+    val isChildPath = false
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showVerifyStopDialog by rememberSaveable { mutableStateOf(false) }
@@ -334,9 +334,9 @@ fun SanadMainScaffold(
                 title = {
                     Text(
                         text = when (selectedTab) {
-                            0 -> if (isChildPath) "جهازي الآمن" else "حماية سَنَد"
-                            1 -> if (isChildPath) "ولي الأمر" else "صديق الرحلة"
-                            else -> if (isChildPath) "الأمان والحماية" else "الأمان والخصوصية"
+                            0 -> "حماية سَنَد"
+                            1 -> "المتابعة والمدير"
+                            else -> "الأمان والخصوصية"
                         },
                         style = MaterialTheme.typography.titleLarge,
                     )
@@ -348,7 +348,7 @@ fun SanadMainScaffold(
             ExtendedFloatingActionButton(
                 onClick = onOpenHelpNow,
                 icon = { Icon(Icons.Filled.SelfImprovement, contentDescription = null) },
-                text = { Text(if (isChildPath) "استراحة هادئة" else "محتاج مساعدة") },
+                text = { Text("محتاج مساعدة") },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.testTag("need_help_fab"),
@@ -369,10 +369,10 @@ fun SanadMainScaffold(
                     icon = {
                         Icon(
                             Icons.Filled.Devices,
-                            contentDescription = if (isChildPath) "ولي الأمر" else "صديق الرحلة",
+                            contentDescription = "المتابعة والمدير",
                         )
                     },
-                    label = { Text(if (isChildPath) "ولي الأمر" else "صديق الرحلة") },
+                    label = { Text("المتابعة والمدير") },
                     modifier = Modifier.testTag("nav_remote_tab"),
                 )
                 NavigationBarItem(

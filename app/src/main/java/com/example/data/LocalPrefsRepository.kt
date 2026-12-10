@@ -35,8 +35,8 @@ enum class SanadPath(
 ) {
     RECOVERY_PERSONAL(
         wireValue = "RECOVERY_PERSONAL",
-        titleAr = "رحلة تعافي شخصية",
-        subtitleAr = "أبني عادات أهدأ وأستعين بصديق أو صديقة رحلة موثوقة للمتابعة والمساندة.",
+        titleAr = "المسار الموحّد (تعافي شخصي وإدارة عن بُعد)",
+        subtitleAr = "حماية وتهدئة فردية على جهازك مع إمكانية متابعة الأجهزة المرتبطة أو الاستعانة بصديق رحلة عن بُعد.",
     ),
     PARENTAL_CHILD(
         wireValue = "PARENTAL_CHILD",
@@ -81,6 +81,7 @@ data class LocalAppConfig(
     val notificationsRefused: Boolean = false,
     val vpnRefused: Boolean = false,
     val waqfaRefused: Boolean = false,
+    val dailyDnsStats: List<DailyDnsStat> = emptyList(),
 ) {
     val isPairedAsProtectedDevice: Boolean
         get() = !pairedDeviceDocId.isNullOrBlank() && !pairedManagerUid.isNullOrBlank()
@@ -117,6 +118,7 @@ class LocalPrefsRepository(private val context: Context) {
             notificationsRefused = prefs[KEY_NOTIFICATIONS_REFUSED] ?: false,
             vpnRefused = prefs[KEY_VPN_REFUSED] ?: false,
             waqfaRefused = prefs[KEY_WAQFA_REFUSED] ?: false,
+            dailyDnsStats = DailyDnsStatsHelper.buildLast7Days(prefs[KEY_DAILY_DNS_STATS].orEmpty()),
         )
     }
 
@@ -252,9 +254,32 @@ class LocalPrefsRepository(private val context: Context) {
 
     suspend fun incrementBlockedCount(delta: Long = 1L) {
         if (delta <= 0L) return
+        recordDnsStats(totalDelta = delta, blockedDelta = delta)
+    }
+
+    suspend fun recordDnsStats(
+        totalDelta: Long,
+        blockedDelta: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val safeBlocked = blockedDelta.coerceAtLeast(0L)
+        val safeTotal = maxOf(totalDelta.coerceAtLeast(0L), safeBlocked)
+        if (safeTotal <= 0L && safeBlocked <= 0L) return
+
+        val dateKey = DailyDnsStatsHelper.formatDateKey(nowMs)
         dataStore.edit { prefs ->
-            val current = prefs[KEY_BLOCKED_COUNT] ?: 0L
-            prefs[KEY_BLOCKED_COUNT] = current + delta
+            if (safeBlocked > 0L) {
+                val current = prefs[KEY_BLOCKED_COUNT] ?: 0L
+                prefs[KEY_BLOCKED_COUNT] = current + safeBlocked
+            }
+            val currentWire = prefs[KEY_DAILY_DNS_STATS].orEmpty()
+            prefs[KEY_DAILY_DNS_STATS] = DailyDnsStatsHelper.mergeDailyDelta(
+                rawWire = currentWire,
+                dateKey = dateKey,
+                totalDelta = safeTotal,
+                blockedDelta = safeBlocked,
+                referenceTimeMs = nowMs,
+            )
         }
     }
 
@@ -335,5 +360,6 @@ class LocalPrefsRepository(private val context: Context) {
         private val KEY_NOTIFICATIONS_REFUSED = booleanPreferencesKey("notifications_refused")
         private val KEY_VPN_REFUSED = booleanPreferencesKey("vpn_refused")
         private val KEY_WAQFA_REFUSED = booleanPreferencesKey("waqfa_refused")
+        private val KEY_DAILY_DNS_STATS = stringPreferencesKey("daily_dns_stats")
     }
 }

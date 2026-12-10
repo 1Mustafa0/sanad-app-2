@@ -57,7 +57,7 @@ object EmojiAndStickerEngine {
     )
 
     val SANAD_STICKERS: List<SanadStickerPreset> = listOf(
-        SanadStickerPreset("salam", "السلام عليكم", "🕊️", "يوم مبارك", Color.parseColor("#1E3A8A"), Color.parseColor("#38BDF8")),
+        SanadStickerPreset("salam", "السلام عليكم", "🕊️", "يوم مبارك", Color.parseColor("#12514C"), Color.parseColor("#8FD3A9")),
         SanadStickerPreset("hero", "عاش يا بطل", "💪", "استمر بثبات", Color.parseColor("#0F766E"), Color.parseColor("#5EEAD4")),
         SanadStickerPreset("calm", "تنفّس بهدوء", "🌿", "الموجة تمر", Color.parseColor("#1E40AF"), Color.parseColor("#93C5FD")),
         SanadStickerPreset("coffee", "استراحة ☕", "☕", "وقتك أغلى", Color.parseColor("#78350F"), Color.parseColor("#FCD34D")),
