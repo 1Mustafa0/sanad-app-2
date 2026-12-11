@@ -99,8 +99,12 @@ class RemoteControlRepository(
         )
     }
 
+    /**
+     * Called on the PROTECTED phone. Creating the code is the owner's consent to let whoever
+     * claims it (a friend) become the manager of this device.
+     */
     suspend fun createPairingCode(
-        managerDisplayName: String,
+        deviceId: String,
         deviceLabel: String,
         ttlMinutes: Int = 10,
     ): Result<String> {
@@ -109,13 +113,13 @@ class RemoteControlRepository(
         val path = "$COLLECTION_PAIRING_CODES/$code"
         return try {
             val uid = requireUserId()
-            val cleanManagerName = managerDisplayName.trim().ifBlank { "ولي الأمر" }.take(80)
+            require(deviceId.matches(VALID_ID_REGEX)) { "معرّف الجهاز غير صالح" }
             val cleanLabel = deviceLabel.trim().take(60)
             val expiresAt = Timestamp(Date(System.currentTimeMillis() + safeTtl * 60_000L))
 
             val payload = mapOf(
-                "managerUid" to uid,
-                "managerDisplayName" to cleanManagerName,
+                "deviceUid" to uid,
+                "deviceId" to deviceId,
                 "deviceLabel" to cleanLabel,
                 "status" to PairingStatus.PENDING.wireValue,
                 "expiresAt" to expiresAt,
@@ -219,7 +223,7 @@ class RemoteControlRepository(
                 return Result.failure(IllegalStateException("تم استخدام هذا الكود أو إلغاؤه مسبقاً"))
             }
             if (parsed.isExpiredNow()) {
-                return Result.failure(IllegalStateException("انتهت صلاحية كود الربط. اطلب كوداً جديداً من ولي الأمر."))
+                return Result.failure(IllegalStateException("انتهت صلاحية كود الربط. اطلب من صديقك كوداً جديداً."))
             }
             Result.success(parsed)
         } catch (e: CancellationException) {
@@ -230,23 +234,25 @@ class RemoteControlRepository(
         }
     }
 
-    /** [blockedQueriesCount] is not uploaded: the schema field is always written as 0. */
-    @Suppress("UNUSED_PARAMETER")
-    suspend fun acceptPairingWithConsent(
+    /**
+     * Called on the FRIEND's phone, after the friend confirmed they accept to be a manager.
+     * Claims the code and creates the managedDevices document in one atomic batch.
+     */
+    suspend fun acceptPairingAsManager(
         pairingCode: PairingCode,
-        deviceId: String,
-        deviceName: String,
-        initialBlockingActive: Boolean,
-        alwaysOnEnabled: Boolean,
-        blockedQueriesCount: Long,
+        managerName: String,
     ): Result<Unit> {
         val cleanCode = pairingCode.id.trim().uppercase()
+        val deviceId = pairingCode.deviceId
         val path = "$COLLECTION_MANAGED_DEVICES/$deviceId"
         return try {
             val uid = requireUserId()
             require(cleanCode.matches(PAIRING_CODE_REGEX)) { "كود الربط غير صالح" }
             require(deviceId.matches(VALID_ID_REGEX)) { "معرّف الجهاز غير صالح" }
-            val cleanName = deviceName.trim().ifBlank { "جهاز محمي" }.take(60)
+            require(pairingCode.deviceUid.isNotBlank()) { "كود الربط غير صالح" }
+            require(pairingCode.deviceUid != uid) { "لا يمكنك أن تكون مديراً لجهازك نفسه. أرسل الكود لصديقك." }
+            val cleanManagerName = managerName.trim().ifBlank { "المدير" }.take(80)
+            val deviceName = pairingCode.deviceLabel.trim().ifBlank { "جهاز محمي" }.take(60)
 
             val codeRef = db.collection(COLLECTION_PAIRING_CODES).document(cleanCode)
             val deviceRef = db.collection(COLLECTION_MANAGED_DEVICES).document(deviceId)
@@ -257,27 +263,26 @@ class RemoteControlRepository(
                 mapOf(
                     "status" to PairingStatus.CLAIMED.wireValue,
                     "claimedByUid" to uid,
-                    "claimedDeviceId" to deviceId,
+                    "claimedByName" to cleanManagerName,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ),
             )
             batch.set(
                 deviceRef,
                 mapOf(
-                    "managerUid" to pairingCode.managerUid,
-                    "deviceUid" to uid,
-                    "deviceName" to cleanName,
+                    "managerUid" to uid,
+                    "deviceUid" to pairingCode.deviceUid,
+                    "deviceName" to deviceName,
                     "pairingCode" to cleanCode,
                     "consentApproved" to true,
-                    "desiredBlocking" to initialBlockingActive,
+                    "desiredBlocking" to false,
                     "pendingCommand" to RemoteCommand.NONE.wireValue,
                     "commandSeq" to 0L,
                     "executedCommandSeq" to 0L,
                     "lastCommandResult" to CommandExecutionResult.IDLE.wireValue,
-                    "blockingActive" to initialBlockingActive,
-                    "alwaysOnEnabled" to alwaysOnEnabled,
-                    // Privacy: the counters stay on the protected device. The schema still
-                    // requires this field, so it is always written as 0 (never the real count).
+                    "blockingActive" to false,
+                    "alwaysOnEnabled" to false,
+                    // Privacy: the counters stay on the protected device; this field is always 0.
                     "blockedQueriesCount" to 0L,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),

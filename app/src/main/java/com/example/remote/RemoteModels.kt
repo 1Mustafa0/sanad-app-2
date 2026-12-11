@@ -48,12 +48,14 @@ enum class CommandExecutionResult(val wireValue: String) {
 @IgnoreExtraProperties
 data class PairingCode(
     @DocumentId val id: String = "",
-    val managerUid: String = "",
-    val managerDisplayName: String = "",
+    /** The phone being protected (its Firebase uid and local device id): the code's creator. */
+    val deviceUid: String = "",
+    val deviceId: String = "",
     val deviceLabel: String = "",
     val status: String = PairingStatus.PENDING.wireValue,
+    /** Filled when a friend claims the code and becomes the manager. */
     val claimedByUid: String? = null,
-    val claimedDeviceId: String? = null,
+    val claimedByName: String? = null,
     val expiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,

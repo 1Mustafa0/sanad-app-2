@@ -86,13 +86,11 @@ fun RemoteControlScreen(
     onSendRemoteCommand: (ManagedDevice, Boolean) -> Unit,
     onRemoveManagedDevice: (String) -> Unit,
     onLookupPairingCode: (String) -> Unit,
-    onApprovePairingConsent: (String) -> Unit,
+    onApprovePairingConsent: () -> Unit,
     onDismissConsent: () -> Unit,
     onUnpairWithEmergencyPassword: (CharArray) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val isRoleLocked = localConfig.isPairedAsProtectedDevice
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -109,7 +107,7 @@ fun RemoteControlScreen(
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f),
         ) {
             Text(
-                text = "المسار الموحّد: استخدم هذا الجهاز للتعافي والحماية الشخصية، أو بدّل إلى وضع «المدير» لمتابعة وإدارة الأجهزة الأخرى عن بُعد.",
+                text = "أنت تحجب نفسك بنفسك، والمدير اختياري. «هذا الجهاز» لإنشاء كود تبعته لصديق يديرك. «إدارة أجهزة أخرى» لإدخال كود صديق يريد أن تكون مديراً له. تقدر تفعل الاتنين مع بعض.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.padding(14.dp),
@@ -131,7 +129,6 @@ fun RemoteControlScreen(
             }
             SegmentedButton(
                 selected = localConfig.appRole == AppRole.MANAGER,
-                enabled = !isRoleLocked,
                 onClick = { onRoleSelected(AppRole.MANAGER) },
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                 modifier = Modifier.testTag("role_manager_button"),
@@ -139,21 +136,11 @@ fun RemoteControlScreen(
                 Text("إدارة أجهزة أخرى (مدير)")
             }
         }
-        if (isRoleLocked) {
-            Text(
-                text = "الدور مقفل على «هذا الجهاز (تعافي)» بعد الربط، ولا يمكن تغييره إلا عبر المدير.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (localConfig.appRole == AppRole.MANAGER && !isRoleLocked) {
+        if (localConfig.appRole == AppRole.MANAGER) {
             ManagerPanel(
                 managedDevicesState = managedDevicesState,
-                activePairingCodeState = activePairingCodeState,
                 isBusy = isBusy,
-                onCreatePairingCode = onCreatePairingCode,
-                onRevokePairingCode = onRevokePairingCode,
+                onLookupPairingCode = onLookupPairingCode,
                 onSendRemoteCommand = onSendRemoteCommand,
                 onRemoveManagedDevice = onRemoveManagedDevice,
             )
@@ -163,7 +150,9 @@ fun RemoteControlScreen(
                 linkedDeviceState = linkedDeviceState,
                 isBusy = isBusy,
                 isEmergencyPasswordSet = isEmergencyPasswordSet,
-                onLookupPairingCode = onLookupPairingCode,
+                activePairingCodeState = activePairingCodeState,
+                onCreatePairingCode = onCreatePairingCode,
+                onRevokePairingCode = onRevokePairingCode,
                 onUnpairWithEmergencyPassword = onUnpairWithEmergencyPassword,
             )
         }
@@ -184,17 +173,14 @@ fun RemoteControlScreen(
 @Composable
 private fun ManagerPanel(
     managedDevicesState: UiState<List<ManagedDevice>>,
-    activePairingCodeState: UiState<PairingCode?>,
     isBusy: Boolean,
-    onCreatePairingCode: (String) -> Unit,
-    onRevokePairingCode: (String) -> Unit,
+    onLookupPairingCode: (String) -> Unit,
     onSendRemoteCommand: (ManagedDevice, Boolean) -> Unit,
     onRemoveManagedDevice: (String) -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
-    var deviceLabel by remember { mutableStateOf("") }
+    var codeInput by remember { mutableStateOf("") }
 
-    // Create Single-Use High-Entropy Pairing Code Card (listing pairingCodes collection is disabled in rules)
+    // Become a friend's manager: enter the code the friend created on their own phone.
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -206,86 +192,37 @@ private fun ManagerPanel(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("ربط جهاز محمي جديد بكود مؤقت", style = MaterialTheme.typography.titleLarge)
+            Text("كن مديراً لصديق", style = MaterialTheme.typography.titleLarge)
             Text(
-                text = "ينشئ كوداً عشوائياً من 12 رمزاً صالحاً لمدة 10 دقائق ويُستخدم مرة واحدة فقط. عرض قائمة الأكواد ممنوع أمنياً في قواعد Firestore لمنع التخمين.",
+                text = "اطلب من صديقك أن ينشئ كود ربط من هاتفه ويرسله لك، ثم أدخله هنا. الكود صالح 10 دقائق ويُستخدم مرة واحدة، وستظهر لك نافذة توضح ما ستستطيع فعله قبل التأكيد.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
-                value = deviceLabel,
-                onValueChange = { deviceLabel = it.take(60) },
-                label = { Text("اسم تعريفي للجهاز (اختياري، مثل: هاتف الابن)") },
+                value = codeInput,
+                onValueChange = {
+                    codeInput = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(32)
+                },
+                label = { Text("كود الصديق (12 رمزاً)") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("pairing_label_input"),
+                    .testTag("pairing_code_input"),
                 shape = RoundedCornerShape(14.dp),
             )
             Button(
-                onClick = {
-                    onCreatePairingCode(deviceLabel)
-                    deviceLabel = ""
-                },
-                enabled = !isBusy,
+                onClick = { onLookupPairingCode(codeInput) },
+                enabled = !isBusy && codeInput.length >= 10,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
-                    .testTag("create_pairing_code_button"),
+                    .testTag("verify_pairing_code_button"),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
             ) {
                 Icon(Icons.Filled.AddLink, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("إنشاء كود ربط مؤقت")
-            }
-
-            if (activePairingCodeState is UiState.Success) {
-                val activeCode = activePairingCodeState.data
-                if (activeCode != null &&
-                    activeCode.parsedStatus() == PairingStatus.PENDING &&
-                    !activeCode.isExpiredNow()
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeCode.id,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    color = EmeraldPrimary,
-                                )
-                                Text(
-                                    text = (activeCode.deviceLabel.ifBlank { "كود نشط لمرة واحدة" }) +
-                                        " • ينتهي ${formatTimestamp(activeCode.expiresAt)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            Row {
-                                IconButton(
-                                    onClick = { clipboard.setText(AnnotatedString(activeCode.id)) },
-                                ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ الكود")
-                                }
-                                IconButton(
-                                    onClick = { onRevokePairingCode(activeCode.id) },
-                                ) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "إلغاء الكود")
-                                }
-                            }
-                        }
-                    }
-                }
+                Text("تحقق من الكود")
             }
         }
     }
@@ -480,10 +417,13 @@ private fun ProtectedDevicePanel(
     linkedDeviceState: UiState<ManagedDevice?>,
     isBusy: Boolean,
     isEmergencyPasswordSet: Boolean,
-    onLookupPairingCode: (String) -> Unit,
+    activePairingCodeState: UiState<PairingCode?>,
+    onCreatePairingCode: (String) -> Unit,
+    onRevokePairingCode: (String) -> Unit,
     onUnpairWithEmergencyPassword: (CharArray) -> Boolean,
 ) {
-    var codeInput by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    var deviceLabel by remember { mutableStateOf("") }
     var showEmergencyUnpairDialog by remember { mutableStateOf(false) }
 
     Card(
@@ -498,35 +438,86 @@ private fun ProtectedDevicePanel(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!localConfig.isPairedAsProtectedDevice) {
-                Text("ربط هذا الجهاز بجهاز المدير", style = MaterialTheme.typography.titleLarge)
+                Text("أنت تحجب نفسك بنفسك (بدون مدير)", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "أدخل الكود المؤقت الظاهر على هاتف ولي الأمر (12 رمزاً). يستخدم هذا الجهاز حسابه المستقل فقط ولا يحفظ حساب المدير أو كلمة مروره، وستظهر لك نافذة موافقة صريحة قبل الربط.",
+                    text = "المدير اختياري. لو حبيت صديق يتحكم في تشغيل وإيقاف الحجب عنك عن بُعد، أنشئ كوداً وأرسله له. الكود صالح 10 دقائق ويُستخدم مرة واحدة. إنشاؤك للكود هو موافقتك على أن يصبح من يُدخله مديراً لهذا الجهاز.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
-                    value = codeInput,
-                    onValueChange = {
-                        codeInput = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(32)
-                    },
-                    label = { Text("كود الربط المؤقت (12 رمزاً)") },
+                    value = deviceLabel,
+                    onValueChange = { deviceLabel = it.take(60) },
+                    label = { Text("اسم يظهر لصديقك (اختياري، مثل: هاتف مصطفى)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("pairing_code_input"),
+                        .testTag("pairing_label_input"),
                     shape = RoundedCornerShape(14.dp),
                 )
                 Button(
-                    onClick = { onLookupPairingCode(codeInput) },
-                    enabled = !isBusy && codeInput.length >= 10,
+                    onClick = {
+                        onCreatePairingCode(deviceLabel)
+                        deviceLabel = ""
+                    },
+                    enabled = !isBusy,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .testTag("verify_pairing_code_button"),
+                        .testTag("create_pairing_code_button"),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
                 ) {
-                    Text("التحقق من الكود وطلب الموافقة")
+                    Icon(Icons.Filled.AddLink, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("إنشاء كود لصديقي")
+                }
+
+                if (activePairingCodeState is UiState.Success) {
+                    val activeCode = activePairingCodeState.data
+                    if (activeCode != null &&
+                        activeCode.parsedStatus() == PairingStatus.PENDING &&
+                        !activeCode.isExpiredNow()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = activeCode.id,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = EmeraldPrimary,
+                                        modifier = Modifier.testTag("active_pairing_code"),
+                                    )
+                                    Text(
+                                        text = "أرسله لصديقك الآن • ينتهي ${formatTimestamp(activeCode.expiresAt)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = { clipboard.setText(AnnotatedString(activeCode.id)) },
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ الكود")
+                                    }
+                                    IconButton(
+                                        onClick = { onRevokePairingCode(activeCode.id) },
+                                    ) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "إلغاء الكود")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 Text("الجهاز مرتبط بالتحكم عن بُعد", style = MaterialTheme.typography.titleLarge)
@@ -615,48 +606,39 @@ private fun ProtectedDevicePanel(
 private fun PairingConsentDialog(
     pairingCode: PairingCode,
     isBusy: Boolean,
-    onApprove: (String) -> Unit,
+    onApprove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var deviceName by remember(pairingCode.id) { mutableStateOf(pairingCode.deviceLabel) }
-
+    val label = pairingCode.deviceLabel.ifBlank { "جهاز صديقك" }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = EmeraldPrimary) },
-        title = { Text("موافقة صريحة على التحكم عن بُعد") },
+        title = { Text("هل تقبل أن تكون مديراً؟") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "يطلب (${pairingCode.managerDisplayName}) ربط هذا الجهاز للمتابعة والحماية عن بُعد.",
+                    text = "صاحب «$label» أنشأ هذا الكود ليجعلك مديراً له.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "• سيتمكن المدير (صديق أو صديقة الرحلة / ولي الأمر) من تشغيل وإيقاف التصفية الآمنة عن بُعد ورؤية حالة الحماية وآخر وقت اتصال.\n" +
-                        "• لن يجمع التطبيق سجل التصفح أو الرسائل أو الموقع الجغرافي.\n" +
-                        "• لا يملك هذا الجهاز صلاحيات المدير ولا يحفظ كلمة مرور حسابه.\n" +
-                        "• سيظهر إشعار دائم هادئ يوضح حالة الحماية والمتابعة عن بُعد.",
+                    text = "• ستتمكن من تشغيل وإيقاف الحجب على جهازه عن بُعد، ورؤية حالة الحماية وآخر وقت اتصال.\n" +
+                        "• لن ترى عدّاداته ولا سجل تصفحه ولا رسائله ولا موقعه.\n" +
+                        "• أنت تتحمل مسؤولية دعمه: لا توقف الحجب إلا لسبب يتفق عليه معه.\n" +
+                        "• يمكنك إزالة الجهاز من قائمتك في أي وقت.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = deviceName,
-                    onValueChange = { deviceName = it.take(60) },
-                    label = { Text("اسم هذا الجهاز (يظهر للمدير)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onApprove(deviceName) },
+                onClick = onApprove,
                 enabled = !isBusy,
                 modifier = Modifier.testTag("approve_pairing_button"),
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
             ) {
-                Text("أوافق وأربط الجهاز")
+                Text("أقبل أن أكون مديراً")
             }
         },
         dismissButton = {

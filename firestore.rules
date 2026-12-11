@@ -27,16 +27,18 @@ service cloud.firestore {
       return code is string && code.size() >= 10 && code.size() <= 32 && code.matches('^[A-Z0-9]+$');
     }
 
+    // A pairing code is created by the PROTECTED person (the device owner). The friend who will
+    // become the manager claims it. The owner's own phone is identified by deviceUid / deviceId.
     function isValidPairingCode(data) {
-      return data.managerUid is string && data.managerUid.size() >= 1 && data.managerUid.size() <= 128 &&
-             data.managerDisplayName is string && data.managerDisplayName.size() >= 1 && data.managerDisplayName.size() <= 80 &&
+      return data.deviceUid is string && data.deviceUid.size() >= 1 && data.deviceUid.size() <= 128 &&
+             data.deviceId is string && isValidId(data.deviceId) &&
              data.deviceLabel is string && data.deviceLabel.size() <= 60 &&
              data.status in ['PENDING', 'CLAIMED', 'REVOKED'] &&
              data.expiresAt is timestamp &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() >= 1 && data.claimedByUid.size() <= 128)) &&
-             (!('claimedDeviceId' in data) || isValidId(data.claimedDeviceId));
+             (!('claimedByName' in data) || (data.claimedByName is string && data.claimedByName.size() >= 1 && data.claimedByName.size() <= 80));
     }
 
     function isValidManagedDevice(data) {
@@ -62,7 +64,7 @@ service cloud.firestore {
     match /pairingCodes/{code} {
       // Only direct lookup by exact high-entropy code ID is permitted (never collection listing).
       allow get: if isSignedIn() && isValidPairingCodeId(code) && (
-        existing().managerUid == request.auth.uid ||
+        existing().deviceUid == request.auth.uid ||
         existing().claimedByUid == request.auth.uid ||
         (existing().status == 'PENDING' && existing().expiresAt > request.time)
       );
@@ -70,46 +72,50 @@ service cloud.firestore {
       // Completely forbid listing/enumerating pairingCodes.
       allow list: if false;
 
-      // Manager creates a short-lived (<= 10 min + 1 min clock tolerance), single-use random pairing code.
+      // The protected person creates a short-lived (<= 10 min + 1 min clock tolerance), single-use code
+      // for their OWN device. Creating it is their consent to let whoever claims it become their manager.
       allow create: if isSignedIn() &&
                        isValidPairingCodeId(code) &&
                        isValidPairingCode(incoming()) &&
-                       incoming().managerUid == request.auth.uid &&
+                       incoming().deviceUid == request.auth.uid &&
                        incoming().status == 'PENDING' &&
                        incoming().expiresAt > request.time &&
                        incoming().expiresAt <= request.time + duration.value(11, 'm') &&
                        !('claimedByUid' in incoming()) &&
-                       !('claimedDeviceId' in incoming()) &&
-                       incoming().keys().hasAll(['managerUid', 'managerDisplayName', 'deviceLabel', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['managerUid', 'managerDisplayName', 'deviceLabel', 'status', 'expiresAt', 'createdAt', 'updatedAt']);
+                       !('claimedByName' in incoming()) &&
+                       incoming().keys().hasAll(['deviceUid', 'deviceId', 'deviceLabel', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['deviceUid', 'deviceId', 'deviceLabel', 'status', 'expiresAt', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidPairingCodeId(code) &&
                        isValidPairingCode(incoming()) &&
                        existing().status == 'PENDING' &&
-                       incoming().managerUid == existing().managerUid &&
-                       incoming().managerDisplayName == existing().managerDisplayName &&
+                       incoming().deviceUid == existing().deviceUid &&
+                       incoming().deviceId == existing().deviceId &&
                        incoming().deviceLabel == existing().deviceLabel &&
                        incoming().expiresAt == existing().expiresAt &&
                        incoming().createdAt == existing().createdAt && (
-                         // Action 1: Manager revokes an unused pending code
+                         // Action 1: the owner revokes an unused pending code
                          (
-                           existing().managerUid == request.auth.uid &&
+                           existing().deviceUid == request.auth.uid &&
                            incoming().status == 'REVOKED' &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
                          ) ||
-                         // Action 2: Protected device atomically claims an unexpired code once and creates its managedDevices doc
+                         // Action 2: a friend (never the owner) claims an unexpired code once and,
+                         // in the same batch, creates the managedDevices doc that makes them the manager
                          (
                            existing().expiresAt > request.time &&
+                           existing().deviceUid != request.auth.uid &&
                            incoming().status == 'CLAIMED' &&
                            incoming().claimedByUid == request.auth.uid &&
-                           isValidId(incoming().claimedDeviceId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimedDeviceId', 'updatedAt']) &&
-                           existsAfter(/databases/$(database)/documents/managedDevices/$(incoming().claimedDeviceId))
+                           ('claimedByName' in incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimedByName', 'updatedAt']) &&
+                           existsAfter(/databases/$(database)/documents/managedDevices/$(incoming().deviceId)) &&
+                           getAfter(/databases/$(database)/documents/managedDevices/$(incoming().deviceId)).data.managerUid == request.auth.uid
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidPairingCodeId(code) && existing().managerUid == request.auth.uid;
+      allow delete: if isSignedIn() && isValidPairingCodeId(code) && existing().deviceUid == request.auth.uid;
     }
 
     match /managedDevices/{deviceId} {
@@ -125,17 +131,21 @@ service cloud.firestore {
         existing().deviceUid == request.auth.uid
       );
 
-      // Device can only be created by the device user itself with explicit consent, zero initial commands,
-      // and an unexpired PENDING pairing code atomically claimed in the same batch.
+      // Created by the MANAGER (the friend) in the same batch that claims the owner's unexpired,
+      // PENDING code. The owner consented by creating the code. Zero initial commands, no faked telemetry.
       allow create: if isSignedIn() &&
                        isValidId(deviceId) &&
                        isValidManagedDevice(incoming()) &&
-                       incoming().deviceUid == request.auth.uid &&
+                       incoming().managerUid == request.auth.uid &&
+                       incoming().deviceUid != request.auth.uid &&
                        incoming().consentApproved == true &&
                        incoming().pendingCommand == 'NONE' &&
                        incoming().commandSeq == 0 &&
                        incoming().executedCommandSeq == 0 &&
                        incoming().lastCommandResult == 'IDLE' &&
+                       incoming().blockingActive == false &&
+                       incoming().alwaysOnEnabled == false &&
+                       incoming().blockedQueriesCount == 0 &&
                        incoming().keys().hasAll([
                          'managerUid', 'deviceUid', 'deviceName', 'pairingCode', 'consentApproved',
                          'desiredBlocking', 'pendingCommand', 'commandSeq', 'executedCommandSeq',
@@ -151,10 +161,10 @@ service cloud.firestore {
                        exists(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)) &&
                        get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.status == 'PENDING' &&
                        get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.expiresAt > request.time &&
-                       get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.managerUid == incoming().managerUid &&
+                       get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.deviceUid == incoming().deviceUid &&
+                       get(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.deviceId == deviceId &&
                        getAfter(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.status == 'CLAIMED' &&
-                       getAfter(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.claimedByUid == request.auth.uid &&
-                       getAfter(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.claimedDeviceId == deviceId;
+                       getAfter(/databases/$(database)/documents/pairingCodes/$(incoming().pairingCode)).data.claimedByUid == request.auth.uid;
 
       // Strict separation of privileges:
       // - Manager can ONLY rename or issue remote START/STOP commands (cannot spoof device telemetry).

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.LocalPrefsRepository
 import com.example.remote.ManagedDevice
 import com.example.remote.PairingCode
+import com.example.remote.PairingStatus
 import com.example.remote.RemoteControlRepository
 import com.example.remote.UiState
 import com.example.security.PasswordManager
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -74,7 +76,7 @@ class RemoteControlViewModel(
                 } else {
                     remoteRepository.observePairingCode(activeCode)
                         .map<PairingCode?, UiState<PairingCode?>> { code ->
-                            if (code != null && code.managerUid == currentUserId) {
+                            if (code != null && code.deviceUid == currentUserId) {
                                 UiState.Success(code)
                             } else {
                                 UiState.Success(null)
@@ -143,6 +145,41 @@ class RemoteControlViewModel(
                 protectionGateway.ensureRemoteControlServiceRunning()
             }
         }
+        // The owner's own code: when a friend claims it, this phone becomes managed by that friend.
+        viewModelScope.launch {
+            prefsRepository.configFlow
+                .map { it.activeManagerPairingCode }
+                .distinctUntilChanged()
+                .flatMapLatest { activeCode ->
+                    if (activeCode.isNullOrBlank()) {
+                        emptyFlow()
+                    } else {
+                        remoteRepository.observePairingCode(activeCode).catch { emit(null) }
+                    }
+                }
+                .collect { code -> onOwnPairingCodeChanged(code) }
+        }
+    }
+
+    private suspend fun onOwnPairingCodeChanged(code: PairingCode?) {
+        if (code == null || code.deviceUid != currentUserId) return
+        if (code.parsedStatus() != PairingStatus.CLAIMED) return
+        val managerUid = code.claimedByUid?.takeIf { it.isNotBlank() } ?: return
+        val snapshot = prefsRepository.getSnapshot()
+        if (snapshot.isPairedAsProtectedDevice) return
+        val localDeviceId = prefsRepository.getOrCreateDeviceId()
+        if (code.deviceId != localDeviceId) return
+
+        val managerName = code.claimedByName?.takeIf { it.isNotBlank() } ?: "المدير"
+        prefsRepository.savePairingState(
+            deviceDocId = localDeviceId,
+            managerUid = managerUid,
+            managerName = managerName,
+            deviceName = code.deviceLabel,
+        )
+        prefsRepository.setActiveManagerPairingCode(null)
+        protectionGateway.ensureRemoteControlServiceRunning()
+        _statusMessage.value = "قَبِل $managerName أن يكون مديرك. أصبح الحجب خاضعاً لتحكمه، وخدمة استقبال الأوامر تعمل الآن."
     }
 
     fun clearStatusMessage() {
@@ -152,15 +189,22 @@ class RemoteControlViewModel(
     fun createPairingCode(deviceLabel: String) {
         viewModelScope.launch {
             _isBusy.value = true
-            val displayName = currentUserDisplayName.ifBlank { currentUserEmail.ifBlank { "ولي الأمر" } }
+            if (prefsRepository.getSnapshot().isPairedAsProtectedDevice) {
+                _isBusy.value = false
+                _statusMessage.value = "هذا الجهاز مرتبط بمدير بالفعل."
+                return@launch
+            }
+            val deviceId = prefsRepository.getOrCreateDeviceId()
+            val fallbackName = currentUserDisplayName.ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}".trim() }
+                .ifBlank { "جهاز أندرويد" }
             val result = remoteRepository.createPairingCode(
-                managerDisplayName = displayName,
-                deviceLabel = deviceLabel,
+                deviceId = deviceId,
+                deviceLabel = deviceLabel.trim().ifBlank { fallbackName },
             )
             _isBusy.value = false
             result.onSuccess { code ->
                 prefsRepository.setActiveManagerPairingCode(code)
-                _statusMessage.value = "تم إنشاء كود الربط المؤقت: $code (صالح لمدة 10 دقائق ويُستخدم مرة واحدة)"
+                _statusMessage.value = "تم إنشاء الكود: $code. أرسله لصديقك خلال 10 دقائق (يُستخدم مرة واحدة)."
             }.onFailure { err ->
                 _statusMessage.value = err.localizedMessage ?: "تعذر إنشاء كود الربط"
             }
@@ -244,39 +288,20 @@ class RemoteControlViewModel(
         _pendingConsentCode.value = null
     }
 
-    fun approvePairingWithConsent(customDeviceName: String) {
+    /** The friend confirmed in the dialog that they accept to be the manager. */
+    fun approvePairingWithConsent() {
         val code = _pendingConsentCode.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val deviceId = prefsRepository.getOrCreateDeviceId()
-            val fallbackName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "جهاز أندرويد" }
-            val finalDeviceName = customDeviceName.trim()
-                .ifBlank { code.deviceLabel.trim() }
-                .ifBlank { fallbackName }
-                .take(60)
-            val snapshot = prefsRepository.getSnapshot()
-            val vpnRunning = FamilyBlockVpnService.state.value.isRunning
-
-            val result = remoteRepository.acceptPairingWithConsent(
+            val managerName = currentUserDisplayName.ifBlank { currentUserEmail.ifBlank { "المدير" } }
+            val result = remoteRepository.acceptPairingAsManager(
                 pairingCode = code,
-                deviceId = deviceId,
-                deviceName = finalDeviceName,
-                initialBlockingActive = vpnRunning,
-                alwaysOnEnabled = protectionGateway.isVpnPermissionGranted(),
-                blockedQueriesCount = snapshot.blockedQueriesCount,
+                managerName = managerName,
             )
-
             _isBusy.value = false
             result.onSuccess {
-                prefsRepository.savePairingState(
-                    deviceDocId = deviceId,
-                    managerUid = code.managerUid,
-                    managerName = code.managerDisplayName,
-                    deviceName = finalDeviceName,
-                )
                 _pendingConsentCode.value = null
-                protectionGateway.ensureRemoteControlServiceRunning()
-                _statusMessage.value = "تم ربط الجهاز بموافقتك. خدمة استقبال الأوامر تعمل الآن في الخلفية."
+                _statusMessage.value = "تم. أصبحت مديراً لـ«${code.deviceLabel.ifBlank { "جهاز صديقك" }}». تجده في قائمة الأجهزة المرتبطة بك."
             }.onFailure { err ->
                 _statusMessage.value = err.localizedMessage ?: "فشل إتمام الربط"
             }
