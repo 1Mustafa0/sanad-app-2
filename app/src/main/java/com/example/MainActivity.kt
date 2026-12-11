@@ -69,6 +69,7 @@ import com.example.data.LocalPrefsRepository
 import com.example.data.SanadPath
 import com.example.remote.RemoteControlRepository
 import com.example.security.PasswordManager
+import com.example.security.StopDelayGate
 import com.example.security.configureAppCheck
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutFromFamilyBlock
@@ -136,6 +137,7 @@ fun AppContent(openHelpSignal: Int = 0) {
                     prefsRepository = LocalPrefsRepository(app),
                     passwordManager = PasswordManager(app),
                     protectionGateway = AndroidProtectionGateway(app),
+                    stopGate = StopDelayGate(app, "stop"),
                 )
             }
         },
@@ -447,6 +449,7 @@ fun SanadMainScaffold(
                 userEmail = currentUser?.email ?: "",
                 isPasswordSet = isPasswordSet,
                 isEmergencyPasswordSet = isEmergencyPasswordSet,
+                isBlockingActive = vpnState.isRunning,
                 passwordMetadata = localViewModel.getPasswordMetadata(),
                 emergencyPasswordMetadata = localViewModel.getEmergencyPasswordMetadata(),
                 onOpenManagePassword = {
@@ -473,6 +476,7 @@ fun SanadMainScaffold(
             isEmergencyPasswordSet = isEmergencyPasswordSet,
             onDismiss = { showVerifyStopDialog = false },
             onVerifyAndStop = localViewModel::verifyAndStopBlocking,
+            gate = if (localConfig.isPairedAsProtectedDevice) null else localViewModel.stopGate,
         )
     }
 

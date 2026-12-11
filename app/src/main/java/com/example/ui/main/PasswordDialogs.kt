@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.security.PasswordManager
+import com.example.security.StopDelayGate
 
 @Composable
 fun VerifyPasswordToStopDialog(
@@ -37,10 +38,15 @@ fun VerifyPasswordToStopDialog(
     isEmergencyPasswordSet: Boolean,
     onDismiss: () -> Unit,
     onVerifyAndStop: (CharArray) -> Boolean,
+    /** Cooling-off gate for the solo mode (no manager). Null when a manager controls stopping. */
+    gate: StopDelayGate? = null,
 ) {
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val (refreshTick, bumpRefresh) = rememberGateRefresh()
+    val gateState by rememberGateState(gate, refreshTick)
+    val gated = gate != null && !gateState.canConfirm
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -61,7 +67,15 @@ fun VerifyPasswordToStopDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
+                if (gate != null) {
+                    StopGatePanel(
+                        gate = gate,
+                        state = gateState,
+                        actionLabel = "إيقاف الحجب",
+                        onChanged = bumpRefresh,
+                    )
+                }
+                if (!gated) Text(
                     text = when {
                         isPairedAsProtectedDevice && !isEmergencyPasswordSet ->
                             "تم إلغاء صلاحية كلمة المرور المحلية بعد الربط. لا يمكن إيقاف الحماية إلا عبر المدير من هاتفه أو بعد أن يضع المدير كلمة مرور الطوارئ بنفسه على هذا الجهاز."
@@ -72,7 +86,7 @@ fun VerifyPasswordToStopDialog(
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (!isPairedAsProtectedDevice || isEmergencyPasswordSet) {
+                if (!gated && (!isPairedAsProtectedDevice || isEmergencyPasswordSet)) {
                     OutlinedTextField(
                         value = password,
                         onValueChange = {
@@ -104,7 +118,7 @@ fun VerifyPasswordToStopDialog(
             }
         },
         confirmButton = {
-            if (!isPairedAsProtectedDevice || isEmergencyPasswordSet) {
+            if (!gated && (!isPairedAsProtectedDevice || isEmergencyPasswordSet)) {
                 Button(
                     onClick = {
                         val ok = onVerifyAndStop(password.toCharArray())

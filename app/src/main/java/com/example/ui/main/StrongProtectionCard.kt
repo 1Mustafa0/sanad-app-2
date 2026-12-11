@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import com.example.security.StopDelayGate
 import com.example.policy.DevicePolicyController
 import kotlinx.coroutines.delay
 
@@ -46,11 +47,16 @@ import kotlinx.coroutines.delay
 @Composable
 fun StrongProtectionCard(
     isEmergencyPasswordSet: Boolean,
+    isPairedAsProtectedDevice: Boolean,
     onVerifyEmergencyPassword: (CharArray) -> Boolean,
     onOpenManageEmergencyPassword: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // Solo mode (no manager): releasing waits out the cooling-off delay first.
+    val releaseGate = remember(context, isPairedAsProtectedDevice) {
+        if (isPairedAsProtectedDevice) null else StopDelayGate(context, "release")
+    }
     var refreshTick by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
     var showReleaseDialog by remember { mutableStateOf(false) }
@@ -130,8 +136,13 @@ fun StrongProtectionCard(
 
     if (showReleaseDialog) {
         ReleaseDialog(
+            gate = releaseGate,
             onDismiss = { showReleaseDialog = false },
             onSubmit = { chars ->
+                if (releaseGate != null && !releaseGate.state().canConfirm) {
+                    chars.fill('\u0000')
+                    return@ReleaseDialog ReleaseOutcome.Wrong
+                }
                 val lockedFor = DevicePolicyController.releaseLockoutRemainingMillis(context)
                 when {
                     lockedFor > 0L -> {
@@ -141,6 +152,7 @@ fun StrongProtectionCard(
 
                     onVerifyEmergencyPassword(chars) -> {
                         DevicePolicyController.recordReleaseSuccess(context)
+                        releaseGate?.cancel()
                         message = DevicePolicyController.releaseAll(context).fold(
                             onSuccess = { "تم فك القيود وإنهاء وضع Device Owner." },
                             onFailure = { it.message ?: "تعذّر الفك." },
@@ -285,19 +297,31 @@ private sealed interface ReleaseOutcome {
 
 @Composable
 private fun ReleaseDialog(
+    gate: StopDelayGate?,
     onDismiss: () -> Unit,
     onSubmit: (CharArray) -> ReleaseOutcome,
 ) {
     var input by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val (refreshTick, bumpRefresh) = rememberGateRefresh()
+    val gateState by rememberGateState(gate, refreshTick)
+    val gated = gate != null && !gateState.canConfirm
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("فك القيود القوية") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("أدخل كلمة مرور الطوارئ لفك كل القيود وإنهاء وضع Device Owner.")
-                OutlinedTextField(
+                if (gate != null) {
+                    StopGatePanel(
+                        gate = gate,
+                        state = gateState,
+                        actionLabel = "فك القيود",
+                        onChanged = bumpRefresh,
+                    )
+                }
+                if (!gated) Text("أدخل كلمة مرور الطوارئ لفك كل القيود وإنهاء وضع Device Owner.")
+                if (!gated) OutlinedTextField(
                     value = input,
                     onValueChange = {
                         input = it
@@ -322,7 +346,7 @@ private fun ReleaseDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            if (!gated) TextButton(
                 onClick = {
                     errorText = when (val outcome = onSubmit(input.toCharArray())) {
                         ReleaseOutcome.Success -> null

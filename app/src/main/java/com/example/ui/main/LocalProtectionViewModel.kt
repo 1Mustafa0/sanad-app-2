@@ -7,6 +7,7 @@ import com.example.data.LocalAppConfig
 import com.example.data.LocalPrefsRepository
 import com.example.data.SanadPath
 import com.example.security.PasswordManager
+import com.example.security.StopDelayGate
 import com.example.vpn.FamilyBlockVpnService
 import com.example.vpn.ProtectionGateway
 import com.example.vpn.VpnServiceState
@@ -25,6 +26,8 @@ class LocalProtectionViewModel(
     private val prefsRepository: LocalPrefsRepository,
     private val passwordManager: PasswordManager,
     private val protectionGateway: ProtectionGateway,
+    /** Cooling-off delay before stopping blocking when no manager is linked. */
+    val stopGate: StopDelayGate,
 ) : ViewModel() {
 
     val vpnState: StateFlow<VpnServiceState> = FamilyBlockVpnService.state
@@ -176,12 +179,18 @@ class LocalProtectionViewModel(
      */
     fun verifyAndStopBlocking(passwordChars: CharArray): Boolean {
         val paired = localConfig.value.isPairedAsProtectedDevice
+        // Solo mode: the wait must be over before the password is even considered.
+        if (!paired && !stopGate.state().canConfirm) {
+            passwordChars.fill('\u0000')
+            return false
+        }
         val valid = if (paired) {
             passwordManager.verifyEmergencyPassword(passwordChars)
         } else {
             passwordManager.verifyPassword(passwordChars)
         }
         if (valid) {
+            stopGate.cancel()
             viewModelScope.launch {
                 prefsRepository.setBlockingDesiredLocal(false)
                 protectionGateway.stopBlocking()

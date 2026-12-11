@@ -47,6 +47,7 @@ fun SecurityAndInfoScreen(
     userEmail: String,
     isPasswordSet: Boolean,
     isEmergencyPasswordSet: Boolean,
+    isBlockingActive: Boolean,
     passwordMetadata: PasswordManager.PasswordHashMetadata?,
     emergencyPasswordMetadata: PasswordManager.PasswordHashMetadata?,
     onOpenManagePassword: () -> Unit,
@@ -143,10 +144,19 @@ fun SecurityAndInfoScreen(
         // Device Owner lockdown: block uninstall, pin the VPN, lock the settings that bypass it.
         StrongProtectionCard(
             isEmergencyPasswordSet = isEmergencyPasswordSet,
+            isPairedAsProtectedDevice = isPairedAsProtectedDevice,
             onVerifyEmergencyPassword = onVerifyEmergencyPassword,
             onOpenManageEmergencyPassword = onOpenManageEmergencyPassword,
             modifier = Modifier.widthIn(max = 600.dp),
         )
+
+        // Solo mode only: cooling-off wait before stopping blocking / releasing the lockdown.
+        if (!isPairedAsProtectedDevice) {
+            StopDelaySettingsCard(
+                isBlockingActive = isBlockingActive,
+                modifier = Modifier.widthIn(max = 600.dp),
+            )
+        }
 
         // Local PBKDF2 Password Security Card (Revoked when paired!)
         Card(
